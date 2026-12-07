@@ -13,10 +13,10 @@ index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd01
  # through to his helper as his shell does; they are never read, logged or sent to the TV.
 diff --git a/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py b/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7a9e26d9d8484876bdf75bdb741c9e574a45daa
+index 0000000000000000000000000000000000000000..e6da857b2367f47a1da8e7bb7a0dbfb95ff99573
 --- /dev/null
 +++ b/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,379 @@
 +"""Replay the T3 inbox relay without a T3 server, account, TV, or home change."""
 +import importlib.machinery
 +import importlib.util
@@ -27,10 +27,13 @@ index 0000000000000000000000000000000000000000..e7a9e26d9d8484876bdf75bdb741c9e5
 +from unittest.mock import patch
 +
 +SCRIPT = Path(__file__).resolve().parents[3] / "examples/chatgpt-dot/bin/grokbot-ask"
-+loader = importlib.machinery.SourceFileLoader("chatgpt_dot", str(SCRIPT))
-+spec = importlib.util.spec_from_loader(loader.name, loader)
-+dot = importlib.util.module_from_spec(spec)
-+loader.exec_module(dot)
++if SCRIPT.is_file():
++    loader = importlib.machinery.SourceFileLoader("chatgpt_dot", str(SCRIPT))
++    spec = importlib.util.spec_from_loader(loader.name, loader)
++    dot = importlib.util.module_from_spec(spec)
++    loader.exec_module(dot)
++else:
++    dot = None
 +
 +CFG = {"url": "https://chatgpt.com/dots/test-dot", "id": "test-dot", "name": "Jarvis", "replyThreadId": "replies"}
 +
@@ -38,6 +41,7 @@ index 0000000000000000000000000000000000000000..e7a9e26d9d8484876bdf75bdb741c9e5
 +IDLE = {"runCount": 0, "activeRunId": None}
 +
 +
++@unittest.skipUnless(SCRIPT.is_file(), f"{SCRIPT.name} is absent (no examples/ in this copy)")
 +class DotRelayTests(unittest.TestCase):
 +    def test_private_exact_destination_and_wrong_bot(self):
 +        with tempfile.TemporaryDirectory() as tmp:

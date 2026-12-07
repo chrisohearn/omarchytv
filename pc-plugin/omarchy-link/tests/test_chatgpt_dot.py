@@ -8,10 +8,13 @@ import unittest
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[3] / "examples/chatgpt-dot/bin/grokbot-ask"
-loader = importlib.machinery.SourceFileLoader("chatgpt_dot", str(SCRIPT))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-dot = importlib.util.module_from_spec(spec)
-loader.exec_module(dot)
+if SCRIPT.is_file():
+    loader = importlib.machinery.SourceFileLoader("chatgpt_dot", str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    dot = importlib.util.module_from_spec(spec)
+    loader.exec_module(dot)
+else:
+    dot = None
 
 CFG = {"url": "https://chatgpt.com/dots/test-dot", "id": "test-dot", "name": "Jarvis", "replyThreadId": "replies"}
 
@@ -19,6 +22,7 @@ CFG = {"url": "https://chatgpt.com/dots/test-dot", "id": "test-dot", "name": "Ja
 IDLE = {"runCount": 0, "activeRunId": None}
 
 
+@unittest.skipUnless(SCRIPT.is_file(), f"{SCRIPT.name} is absent (no examples/ in this copy)")
 class DotRelayTests(unittest.TestCase):
     def test_private_exact_destination_and_wrong_bot(self):
         with tempfile.TemporaryDirectory() as tmp:

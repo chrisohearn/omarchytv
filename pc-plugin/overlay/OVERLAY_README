@@ -19,8 +19,8 @@ Apply from a directory that holds omarchy-link/ and omarchy-tv/ (the PC plugin u
 A hunk that no longer applies is a conflict to resolve, never something to fuzz.
 
 Regenerate after a fork change to pc-plugin/ or a new upstream release: extract both release archives into a scratch
-git repository as pc-plugin/omarchy-link and pc-plugin/omarchy-tv, commit them, apply the fork changes, and write
-`git diff --cached --full-index --src-prefix=a/ --dst-prefix=b/`. Then update the base and checksums above.
+git repository as pc-plugin/omarchy-link and pc-plugin/omarchy-tv, commit them, apply the fork changes, `git add -A`,
+and write `git diff --cached --full-index --src-prefix=a/ --dst-prefix=b/`. Then update the base and checksums above.
 
 Installing this file on a PC (the updater reads ~/.local/share/omarchytv-overlay/pc-plugin.patch) is a live step for the
 launcher maintainer, not part of a source change.
