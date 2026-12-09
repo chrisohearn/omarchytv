@@ -1,7 +1,7 @@
 # OmarchyTV
 
 
-Chris's fork (`chrisohearn/omarchytv`) of the OmarchyTV project: a small Android TV launcher plus the tools, PC plugins and web-app builds around it. The project is beta. Its only CI is `grant-verify`, which checks the factory grant, so run the checks below yourself.
+Chris's fork (`chrisohearn/omarchytv`) of the OmarchyTV project: a small Android TV launcher plus the tools, PC plugins and web-app builds around it. The project is beta. This fork has no CI workflows, so run the local checks below yourself.
 
 ## Launcher updates
 
@@ -13,12 +13,12 @@ Before building or installing an update, follow the dated-build and live-verific
 |---|---|
 | `launcher/` | Android TV launcher (Gradle, package `com.omarchytv.home`). Plain Java, no Kotlin, no Compose. |
 | `mobile-companion/` | Phone installer app. |
-| `pc-plugin/` | PC side: `omarchy-link` and `omarchy-tv`. |
+| `pc-plugin/` | PC side: `omarchy-link`, `omarchy-tv`, and fork `pc-plugin/overlay/` (`OVERLAY_README`, `pc-plugin.patch`). |
 | `homewatch/` | Python service. |
 | `webos/`, `tizen/` | Web-app builds for LG and Samsung TVs. |
-| `tools/` | TV helper scripts (`tv.py`, `b64push.py`, disable and restore scripts). |
+| `tools/` | TV helper scripts (`tv.py`, `b64push.py`, disable and restore scripts, `shield_health.py`, `shield_runtime_health.py`, `mirror_sources.py`). |
 | `examples/<brand>-<model>/` | One folder per TV model with its `debloat.txt`. |
-| `docs/` | [`docs/ui-validation.md`](docs/ui-validation.md) covers launcher UI checks. |
+| `docs/` | [`docs/ui-validation.md`](docs/ui-validation.md) (launcher UI checks), [`docs/shield-maintenance.md`](docs/shield-maintenance.md), and [`docs/desktop-mirroring.md`](docs/desktop-mirroring.md). |
 
 ## Commands
 
@@ -28,9 +28,9 @@ Before building or installing an update, follow the dated-build and live-verific
 | Remote mappings check | From `launcher/`: `./gradlew :app:testReleaseUnitTest` (validates `launcher/app/src/main/assets/remotes.json`) |
 | Build and install on a TV | `TV_HOST=<ip> launcher/build-and-install.sh` |
 | PC plugin tests | From `pc-plugin/`: `python3 -m unittest discover -s omarchy-tv/tests -v` |
-| PC agent feed tests | From `pc-plugin/omarchy-link/tests`: `python3 -m unittest test_agents` |
+| PC link & ChatGPT Dot tests | `bash pc-plugin/omarchy-link/tests/run.sh`, `python3 -m unittest discover -s pc-plugin/omarchy-link/tests -p test_chatgpt_dot.py -v` (or single suite from `pc-plugin/omarchy-link/tests`: `python3 -m unittest test_agents`) |
 | Homewatch tests | From `homewatch/`: `python3 -m unittest discover -s tests -v` |
-| Mobile companion ADB protocol test | From `mobile-companion/`: `python3 test_adb_protocol.py` |
+| Mobile companion ADB protocol test | From `mobile-companion/`: `python3 test_adb_protocol.py` *(broken upstream here: requires missing `webos/releases/omarchytv-webos-2.11.0-testing.ipk` and prebuilt `mobile-companion/build/classes`)* |
 | TV web-app tests | `node --test tizen/*.test.cjs webos/tests/*.test.js` |
 
 Launcher UI tests write PNG evidence to `launcher/app/build/ui-evidence/`.

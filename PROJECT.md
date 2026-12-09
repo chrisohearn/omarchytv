@@ -4,8 +4,7 @@ project_name: OmarchyTV
 owner: Chris
 status: active
 canonical_repository: chrisohearn/omarchytv
-last_reviewed: 2026-11-03
-source_head: ba084c10dab2a6695594f781d3978864206fed41
+last_reviewed: 2026-12-09
 runtime_last_verified: unverified
 ---
 
@@ -21,8 +20,8 @@ Chris explicitly requests one.
 
 Report the installed source and artifact identity, the behavior actually checked,
 and any remaining limits. Inspect the actual screen after a UI update. Preserve
-review gates, task authority, signing, pairing, app data, and active media and
-device state. Coordinate shared repository and device ownership before effects.
+signing, pairing, app data, and active media and device state. Coordinate shared
+repository and device ownership before effects.
 
 Every launcher update displays a dated version after the workspace buttons in
 the top bar. Use `vYYYY.MM.DD` for the first version on a local calendar date.
@@ -55,5 +54,5 @@ stay in private task evidence. This document records owner preferences and sourc
 context, not current deployment state or additional execution authority.
 
 Reverify mutable state before each rollout. Keep this file concise and update it
-only for an authorized durable decision. Root owns shared project-memory edits.
-See [UI validation](docs/ui-validation.md) for native rendering and rollout checks.
+only for an authorized durable decision. See [UI validation](docs/ui-validation.md)
+for native rendering and rollout checks.

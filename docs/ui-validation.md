@@ -24,6 +24,7 @@ The tests write PNGs to `launcher/app/build/ui-evidence/`:
 - `four-k-t3-active-threads.png`: active T3 threads, status, and the focused read-only details target at 4K.
 - `four-k-weather-conditions.png`: long location, large temperature, current-condition artwork and daily range at 4K.
 - `four-k-weather-loading.png`: missing weather data clears the condition artwork and shows the loading state.
+- `racing-weather-forecast.png`: read-only racing widget beside the daily weather forecast and AI/PC stats column without overlap or ellipsized forecast temperatures.
 
 The tests cover four through seven app columns, both app rows, scrolling, spatial D-pad navigation, app-position feedback, hidden widgets, read-only panels, panel-edit cancellation, app/menu callbacks, partial custom palettes, and old panel positions near the app window. `SurfacesTest` checks stock theme foreground contrast over black, white, gray, and saturated wallpaper colors.
 
