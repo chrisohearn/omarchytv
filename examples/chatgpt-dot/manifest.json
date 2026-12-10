@@ -1,6 +1,6 @@
 {
   "id": "io.github.tcballard.grokbot-desktop",
   "version": "0.1.0",
-  "name": "Jarvis T3 inbox protocol adapter",
+  "name": "Grokbot T3 Ops inbox protocol adapter",
   "relayVersion": "0.3.2"
 }

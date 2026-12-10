@@ -16,7 +16,7 @@ if SCRIPT.is_file():
 else:
     dot = None
 
-CFG = {"url": "https://chatgpt.com/dots/test-dot", "id": "test-dot", "name": "Jarvis", "replyThreadId": "replies"}
+CFG = {"url": "https://chatgpt.com/dots/test-dot", "id": "test-dot", "name": "Grokbot", "replyThreadId": "replies"}
 
 
 IDLE = {"runCount": 0, "activeRunId": None}
@@ -29,11 +29,11 @@ class DotRelayTests(unittest.TestCase):
             path = Path(tmp) / "relay.json"
             for url in ("http://chatgpt.com/dots/a", "https://chatgpt.com.evil/dots/a",
                         "https://chatgpt.com/c/a", "https://chatgpt.com/dots/a?next=elsewhere"):
-                path.write_text(json.dumps({"dotUrl": url, "name": "Jarvis"}))
+                path.write_text(json.dumps({"dotUrl": url, "name": "Grokbot"}))
                 path.chmod(0o600)
                 with self.assertRaises(dot.RelayError):
                     dot.settings(path)
-            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis", "replyThreadId": "replies"}))
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "replyThreadId": "replies"}))
             self.assertEqual(dot.settings(path), CFG)
             path.chmod(0o644)
             with self.assertRaises(dot.RelayError):
@@ -46,16 +46,16 @@ class DotRelayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "relay.json"
             for transport, message in (("browser", "retired in upgrade 42"), ("email", "must be inbox")):
-                path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis", "transport": transport,
+                path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "transport": transport,
                                             "replyThreadId": "replies"}))
                 path.chmod(0o600)
                 with self.assertRaisesRegex(dot.RelayError, message):
                     dot.settings(path)
             # The retired-route message must win even when the old browser config lacks a reply thread.
-            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis", "transport": "browser"}))
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "transport": "browser"}))
             with self.assertRaisesRegex(dot.RelayError, "retired in upgrade 42"):
                 dot.settings(path)
-            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis", "transport": "inbox",
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "transport": "inbox",
                                         "replyThreadId": "replies"}))
             self.assertEqual(dot.settings(path), CFG)
             for name in ("relay", "Browser", "composer", "reply_text"):
@@ -66,7 +66,7 @@ class DotRelayTests(unittest.TestCase):
                 inbox.return_value = "READY"
                 self.assertEqual(dot.main(), 0)
                 inbox.assert_called_once_with(CFG, None)
-            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis", "transport": "browser",
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "transport": "browser",
                                         "replyThreadId": "replies"}))
             with patch.object(dot, "inbox_relay") as inbox, patch.object(dot.sys, "argv",
                     ["grokbot-ask", "--config", str(path), "--question", "hello"]), \
@@ -77,11 +77,14 @@ class DotRelayTests(unittest.TestCase):
     def test_inbox_is_default_and_requires_reply_thread(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "relay.json"
-            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis"}))
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot"}))
             path.chmod(0o600)
             with self.assertRaises(dot.RelayError):
                 dot.settings(path)
-            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Jarvis", "replyThreadId": "replies"}))
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "replyThreadId": dot.INBOX}))
+            with self.assertRaises(dot.RelayError):
+                dot.settings(path)
+            path.write_text(json.dumps({"dotUrl": CFG["url"], "name": "Grokbot", "replyThreadId": "replies"}))
             cfg = dot.settings(path)
             self.assertEqual(cfg, CFG)
             self.assertEqual(len(dot.request({"botId": cfg["id"], "prompt": "x" * 1000}, cfg)), 1000)
@@ -101,7 +104,7 @@ class DotRelayTests(unittest.TestCase):
                     reply = "OMARCHYTV_REPLY new\n" + "x" * length + "\nOMARCHYTV_END new"
                     client.call.side_effect = [
                         {"thread": {"title": "OmarchyTV relay replies (approval-required)", "runtimeMode": mode, "itemCount": 0, "runCount": 0}}, {},
-                        {"items": [{**direct, "text": "Queued for Jarvis: new"},
+                        {"items": [{**direct, "text": "Queued for Grokbot: new"},
                                    {**direct, "text": reply.replace("new", "old")},
                                    {**direct, "type": "assistant_message", "text": reply.replace("x", "y")},
                                    {**direct, "text": reply}], "hasMore": False, "thread": IDLE},
@@ -114,6 +117,7 @@ class DotRelayTests(unittest.TestCase):
                         self.assertIn("full reply is in T3", answer)
                     sent = client.call.call_args_list[1]
                     self.assertEqual(sent.args[0], "t3_thread_send")
+                    self.assertEqual(dot.INBOX, "mcp:launch:82bb41bee439962bfc6d7d1bd4e93868beced58328e59faa470ce5bc19533345")
                     self.assertEqual(sent.kwargs["threadId"], dot.INBOX)
                     self.assertTrue(sent.kwargs["message"].startswith("Question from Chris via his OmarchyTV relay (request new)."))
                     self.assertIn("Answer in T3 thread replies with t3_thread_post.", sent.kwargs["message"])
@@ -121,6 +125,8 @@ class DotRelayTests(unittest.TestCase):
                     self.assertIn("never t3_thread_send", sent.kwargs["message"])
                     self.assertIn("If t3_thread_post is not offered, wait", sent.kwargs["message"])
                     self.assertNotIn("not proof of speaker identity", sent.kwargs["message"])
+                    self.assertNotIn("Jarvis", sent.kwargs["message"])
+                    self.assertNotIn("Work ledger", sent.kwargs["message"])
                     self.assertIn("Commands follow your TV relay rule", sent.kwargs["message"])
                     self.assertIn("Other speakers", sent.kwargs["message"])
                     self.assertIn("explicit confirmation", sent.kwargs["message"])
@@ -168,7 +174,7 @@ class DotRelayTests(unittest.TestCase):
                 check({"title": good, "runtimeMode": mode})
         with self.assertRaisesRegex(dot.RelayError, "use approval-required or full-access"):
             check({"title": good})
-        for thread in ({"title": "Jarvis inbox", "runtimeMode": "full-access"},
+        for thread in ({"title": "T3 Ops inbox", "runtimeMode": "full-access"},
                        {"title": "OmarchyTV relay replies-fake", "runtimeMode": "full-access"},
                        {"title": "omarchytv relay replies", "runtimeMode": "full-access"},
                        {"title": None, "runtimeMode": "full-access"},
