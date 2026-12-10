@@ -1,8 +1,8 @@
 {
   "bots": [{
     "id": "YOUR-DOT-ID",
-    "name": "Jarvis",
-    "shortName": "Jarvis",
+    "name": "Grokbot",
+    "shortName": "Grokbot",
     "avatarShape": "blob",
     "avatarColor": "cyan",
     "isPrimary": true

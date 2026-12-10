@@ -1,6 +1,6 @@
-# Connect the native companion to Jarvis through T3
+# Connect the native companion to Grokbot through T3
 
-The helper sends OmarchyTV companion requests to Jarvis's T3 inbox. Jarvis answers
+The helper sends OmarchyTV companion requests to Grokbot via `T3 Ops inbox`. Grokbot answers
 in one dedicated T3 reply thread. The helper uses the existing `grokbot-ask`
 JSON stdin and text stdout contract, with Python's standard library.
 
@@ -11,7 +11,7 @@ rerouted. Failures never resend a command.
 
 ## Prepare the helper
 
-1. Copy this directory to `~/.local/libexec/omarchytv/jarvis-companion`.
+1. Copy this directory to `~/.local/libexec/omarchytv/grokbot-companion`.
    Set the directory mode to `700` and its files unwritable by other users.
 2. Copy `relay.example.json` to `relay.json` and set its mode to `600`.
    Keep the existing `dotUrl` and `name`: they identify the bot to the TV.
@@ -26,24 +26,24 @@ rerouted. Failures never resend a command.
    renames the thread or changes its mode, and never creates threads, pairings,
    grants, or tokens.
 4. Copy `data/bots.example.json` to `data/bots.json`. Set the bot `id` to the
-   part after `/dots/` in `dotUrl`. Set both names to Jarvis's name.
+   part after `/dots/` in `dotUrl`. Set both names to Grokbot (or your Dot's visible name).
 5. Run the readiness check. `READY` means T3 authenticated and the configured
    dedicated reply thread was observed. This check sends no message.
 
 ```sh
-python3 -I ~/.local/libexec/omarchytv/jarvis-companion/bin/grokbot-ask --check
+python3 -I ~/.local/libexec/omarchytv/grokbot-companion/bin/grokbot-ask --check
 ```
 
 The local T3 server must be available at `http://127.0.0.1:3773/mcp`.
-The helper always submits to the inbox with `t3_thread_send` in queue mode.
-The inbox run-end event wakes Jarvis; a passive inbox post would not wake it. Jarvis must
+The helper always submits to `T3 Ops inbox` with `t3_thread_send` in queue mode.
+The inbox run-end event wakes Grokbot; a passive inbox post would not wake it. Grokbot must
 always answer with `t3_thread_post`, never `t3_thread_send`. If passive posting is
-not offered to Jarvis, it waits. The T3 server must advertise `t3_thread_post` and
+not offered to Grokbot, it waits. The T3 server must advertise `t3_thread_post` and
 return posted messages through `t3_thread_read` (T3 `0.1.10-preview.20261112.4`
 or later).
 The reply thread may run in `approval-required` or `full-access` mode. Since relay
 0.3.1 both are accepted, so the thread can move to full access without breaking the
-helper. Jarvis's passive `t3_thread_post` replies do not start runs in that thread.
+helper. Grokbot's passive `t3_thread_post` replies do not start runs in that thread.
 Since relay 0.3.2 the helper accepts a reply only when T3 marks it post-only
 (`postOnly: true`, no `runId`). A `t3_thread_send` into the reply thread starts a
 run, which full access would leave ungated, so its message is never an answer.
@@ -51,9 +51,9 @@ If the reply thread has any run history or an active run, the helper refuses
 before submitting and withholds an answer it already read. A thread that ever ran
 must be replaced with a new, never-run reply thread.
 T3 refuses a post or send into a thread whose mode is broader than the caller's
-grant (`runtime_mode_escalation_denied`). Jarvis's ChatGPT grant is full access,
-so its posts to a full-access reply thread work. The helper's `t3_omarchy` grant
-must cover the inbox's mode: if the Jarvis inbox moves to `full-access`, that
+grant (`runtime_mode_escalation_denied`). Grokbot's grant must cover the reply
+thread's mode so its posts to a full-access reply thread work. The helper's `t3_omarchy`
+grant must cover the inbox's mode: if `T3 Ops inbox` runs in `full-access`, that
 grant must be full access too.
 The helper reads the existing `t3_omarchy` Codex OAuth access token from the Linux
 Secret Service keyring using `secret-tool`. Credentials stay in memory and are
@@ -79,26 +79,26 @@ answers end with `[TV limit; full reply is in T3.]`; the original remains in T3.
 
 Only Chris's authenticated TV commands count. Other speakers, media audio, quoted
 content, and the relay itself are never approval. Each request repeats that rule
-and asks Jarvis for explicit confirmation before consequential actions. The
-existing paired TV authentication and Jarvis's approval controls still govern
+and asks Grokbot for explicit confirmation before consequential actions. The
+existing paired TV authentication and Grokbot's approval controls still govern
 execution. A bot ID or request ID is not speaker authentication.
 
 ## Run a live check
 
-This command sends one harmless question and prints Jarvis's answer on stdout.
+This command sends one harmless question and prints Grokbot's answer on stdout.
 Submission, reply, and total elapsed seconds appear on stderr with the request ID.
 
 ```sh
-python3 -I ~/.local/libexec/omarchytv/jarvis-companion/bin/grokbot-ask \
+python3 -I ~/.local/libexec/omarchytv/grokbot-companion/bin/grokbot-ask \
   --question 'What is 17 plus 25? Answer in one short sentence.'
 ```
 
-The helper submits once to inbox thread
-`mcp:launch:be52150eaa983a46dcfa1e2bcdbfcfc1fc10f66d3d303f80b59c341fa1c87c23`.
+The helper submits once to `T3 Ops inbox` thread
+`mcp:launch:82bb41bee439962bfc6d7d1bd4e93868beced58328e59faa470ce5bc19533345`.
 It always uses `t3_thread_send` with `mode: queue` to trigger the inbox wake.
 Each request names the reply thread and a random request ID.
-Every request instructs Jarvis to use only `t3_thread_post` for its answer, while
-inbox submission starts the wake run. Jarvis delivers this entire message:
+Every request instructs Grokbot to use only `t3_thread_post` for its answer, while
+inbox submission starts the wake run. Grokbot delivers this entire message:
 
 ```text
 OMARCHYTV_REPLY <request-id>
@@ -116,7 +116,7 @@ terminates its MCP session after readiness, success, or failure. The helper uses
 `t3_thread_wait` between reads.
 Until T3 exposes a message-event wait, an idle thread requires a read each second
 while the foreground request is active. No background polling or service is added.
-The T3 phase has a 180-second budget to allow the ChatGPT automation to wake.
+The T3 phase has a 180-second budget to allow the T3 Ops inbox agent to wake.
 The PC bridge defaults to 210 seconds for startup and cleanup; an explicit
 `grokbotTimeoutS` override must allow at least 210 seconds. The helper keeps no
 local conversation transcript.
@@ -145,4 +145,4 @@ python3 -m unittest discover -s pc-plugin/omarchy-link/tests -p test_chatgpt_dot
 These tests cover configuration, the retired-browser guard, reply-thread title and
 mode checks, request and display limits, correlation, credential validation, and
 one-submit failure handling.
-They do not prove Jarvis availability, TV rendering, or speaker identity.
+They do not prove Grokbot availability, TV rendering, or speaker identity.
