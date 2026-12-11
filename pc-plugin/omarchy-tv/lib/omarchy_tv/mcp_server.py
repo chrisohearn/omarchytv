@@ -111,7 +111,7 @@ def ensure_token(path: Path | None = None) -> str:
     return tok
 
 
-def handle_rpc(req: dict, tv_client) -> dict | None:
+def handle_rpc(req: dict, tv_client_factory) -> dict | None:
     """Process one MCP JSON-RPC 2.0 request dict and return response dict (or None for notifications)."""
     method = req.get("method", "")
     req_id = req.get("id")
@@ -139,7 +139,8 @@ def handle_rpc(req: dict, tv_client) -> dict | None:
         if name not in {t["name"] for t in ALLOWED_TOOLS}:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
         try:
-            out = _call_tool(name, args, tv_client)
+            # Only tool calls need pairing. Report factory errors as tool errors too.
+            out = _call_tool(name, args, tv_client_factory())
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -189,7 +190,7 @@ def serve_stdio(tv_client_factory) -> int:
             req = json.loads(line)
         except ValueError:
             continue
-        resp = handle_rpc(req, tv_client_factory())
+        resp = handle_rpc(req, tv_client_factory)
         if resp is not None:
             sys.stdout.write(json.dumps(resp) + "\n")
             sys.stdout.flush()
@@ -220,7 +221,7 @@ def create_http_server(tv_client_factory, token: str, host: str = "127.0.0.1", p
             except ValueError:
                 self._send(400, {"error": "invalid_json"})
                 return
-            resp = handle_rpc(req, tv_client_factory())
+            resp = handle_rpc(req, tv_client_factory)
             self._send(200, resp or {"jsonrpc": "2.0", "id": None, "result": {}})
 
         def _send(self, code: int, obj: dict):
