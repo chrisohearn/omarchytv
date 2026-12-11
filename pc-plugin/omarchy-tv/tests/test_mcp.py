@@ -1,5 +1,7 @@
 import http.client
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -39,12 +41,37 @@ class FakeTvClient:
 
 
 class TestMcpServer(unittest.TestCase):
+    def test_stdio_before_pairing_with_gum(self):
+        binary = Path(__file__).resolve().parents[1] / "bin" / "omarchy-tv"
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "tv_status"}},
+            {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+        ]
+        with tempfile.TemporaryDirectory() as home:
+            gum = Path(home) / "gum"
+            gum.write_text("#!/bin/sh\necho unexpected-gum-output\n")
+            gum.chmod(0o755)
+            env = {"HOME": home, "PATH": home, "LANG": "C"}
+            result = subprocess.run([sys.executable, str(binary), "mcp", "--stdio"], env=env,
+                                    input="".join(json.dumps(r) + "\n" for r in requests),
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual([reply["id"] for reply in replies], [1, 2, 3, 4])
+        self.assertTrue(replies[1]["result"]["tools"])
+        self.assertTrue(replies[2]["result"]["isError"])
+        self.assertIn("omarchy-tv pair", replies[2]["result"]["content"][0]["text"])
+        self.assertEqual(replies[3]["result"], {})
+
     def test_rpc_initialize_list_and_call(self):
         tv = FakeTvClient()
-        init = mcp_server.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, tv)
+        init = mcp_server.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, lambda: tv)
         self.assertEqual(init["result"]["serverInfo"]["name"], "omarchy-tv-mcp")
 
-        lst = mcp_server.handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, tv)
+        lst = mcp_server.handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, lambda: tv)
         names = [t["name"] for t in lst["result"]["tools"]]
         self.assertIn("tv_status", names)
         self.assertIn("tv_set_theme", names)
@@ -53,14 +80,14 @@ class TestMcpServer(unittest.TestCase):
         call = mcp_server.handle_rpc({
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "tv_set_theme", "arguments": {"name": "jade-horse"}}
-        }, tv)
+        }, lambda: tv)
         self.assertFalse(call["result"]["isError"])
         self.assertEqual(tv.theme[0], "jade-horse")
 
         bad = mcp_server.handle_rpc({
             "jsonrpc": "2.0", "id": 4, "method": "tools/call",
             "params": {"name": "shell_exec", "arguments": {"cmd": "id"}}
-        }, tv)
+        }, lambda: tv)
         self.assertEqual(bad["error"]["code"], -32601)
 
     def test_http_bearer_auth(self):

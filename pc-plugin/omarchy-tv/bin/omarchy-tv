@@ -44,10 +44,12 @@ MENU = [("󰍹  " + t("menu.status"), "status"), ("󰌘  " + t("menu.pair"), "pa
         ("󰄘  " + t("menu.cast"), "cast"), ("󰑔  " + t("menu.remote"), "remote")]
 
 
-def client():
+def client(*, mcp=False):
     from omarchy_link import config, client as link
     p = config.Pairing.load()
     if not p.paired:
+        if mcp:
+            raise RuntimeError(t("not_paired"))
         ui.say(t("not_paired"))
         raise SystemExit(3)
     return link.Client(p.tv, p.pc_id, not config.load_config().get("allowOtherSubnets"))
@@ -383,10 +385,13 @@ def main(argv):
     if cmd in ("webos-serve", "webos"):
         return cmd_webos_serve(rest)
     if cmd == "mcp":
+        def mcp_client():
+            return client(mcp=True)
+
         port = int(rest[rest.index("--port") + 1]) if "--port" in rest else 8990
         if "--http" in rest or "--tunnel" in rest:
-            return mcp_server.serve_http(client, port=port, tunnel="--tunnel" in rest)
-        return mcp_server.serve_stdio(client)
+            return mcp_server.serve_http(mcp_client, port=port, tunnel="--tunnel" in rest)
+        return mcp_server.serve_stdio(mcp_client)
     if cmd == "stats":
         from omarchy_link import stats, config
         ui.say(str(stats.payload(config.load_config())))
