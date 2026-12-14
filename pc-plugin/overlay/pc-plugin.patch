@@ -1,3 +1,104 @@
+diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py b/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py
+index 97d18a8b78d100df86fe0e10536ae3059c5236c8..806599fb07396edb4a70ef19052fd43acbcf5ea3 100644
+--- a/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py
++++ b/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py
+@@ -61,8 +61,18 @@ def epoch(t) -> float | None:
+     return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() if s else None
+ 
+ 
+-def tail_json(path: Path, limit: int = TAIL) -> list:
+-    """Last `limit` bytes of a JSONL file as objects (first partial line dropped)."""
++_TAIL_MEMO: dict = {}      # (path, limit) -> ((mtime_ns, size), parsed objects)
++_GLOBS: dict = {}          # pattern -> (monotonic, matches, {dir: mtime_ns})
++GLOB_TTL = 10.0
++
++
++def clear_caches() -> None:
++    """Forget cached discovery and parsed tails (tests, or after HOME / config dirs change)."""
++    _TAIL_MEMO.clear()
++    _GLOBS.clear()
++
++
++def _parse_tail(path: Path, limit: int) -> list:
+     try:
+         with open(path, "rb") as f:
+             f.seek(0, 2)
+@@ -88,10 +98,61 @@ def tail_json(path: Path, limit: int = TAIL) -> list:
+     return out
+ 
+ 
++def tail_json(path: Path, limit: int = TAIL) -> list:
++    """Last `limit` bytes of a JSONL file as objects (first partial line dropped). Memoized per
++    (path, mtime_ns, size): an unchanged file is not re-read or re-parsed. Callers must not mutate."""
++    key = (str(path), limit)
++    try:
++        stt = os.stat(path)
++    except OSError:
++        _TAIL_MEMO.pop(key, None)
++        return []
++    ver = (stt.st_mtime_ns, stt.st_size)
++    hit = _TAIL_MEMO.get(key)
++    if hit and hit[0] == ver:
++        return hit[1]
++    out = _parse_tail(path, limit)
++    if len(_TAIL_MEMO) >= 64:
++        _TAIL_MEMO.pop(next(iter(_TAIL_MEMO)))
++    _TAIL_MEMO[key] = (ver, out)
++    return out
++
++
++def _mtimes(dirs) -> dict | None:
++    out = {}
++    for d in dirs:
++        try:
++            out[d] = os.stat(d).st_mtime_ns
++        except OSError:
++            return None
++    return out
++
++
++def _discover(pattern: str) -> list[str]:
++    """glob() cached for GLOB_TTL s; dropped early when a watched directory changed or a match vanished."""
++    hit = _GLOBS.get(pattern)
++    if hit and time.monotonic() - hit[0] < GLOB_TTL and _mtimes(hit[2]) == hit[2] \
++            and all(os.path.exists(f) for f in hit[1]):
++        return hit[1]
++    found = glob.glob(pattern, recursive=True)
++    root = pattern
++    for i, ch in enumerate(pattern):
++        if ch in "*?[":
++            root = pattern[:i]
++            break
++    dirs = {os.path.dirname(f) for f in found} | {root.rstrip("/") or "/"}
++    watched = _mtimes(dirs)
++    if found and watched is not None:
++        _GLOBS[pattern] = (time.monotonic(), found, watched)
++    else:
++        _GLOBS.pop(pattern, None)
++    return found
++
++
+ def recent_files(pattern: str, minutes: float) -> list[Path]:
+     cut = time.time() - minutes * 60
+     files = []
+-    for f in glob.glob(pattern, recursive=True):
++    for f in _discover(pattern):
+         try:
+             m = os.stat(f).st_mtime
+         except OSError:
+diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py b/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py
+index 9dced3d7e98faf996fbe46781c2c06b78a1de6ce..cc48b501011adfadfe25d45746fc39a939dd27fa 100644
+--- a/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py
++++ b/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py
+@@ -40,7 +40,7 @@ def read_t3(st: dict) -> list[dict]:
+                 FROM orchestration_v2_projection_runs r
+                 JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+                 LEFT JOIN projection_projects p ON p.project_id = t.project_id
+-                WHERE r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
++                WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                   AND t.archived_at IS NULL AND t.deleted_at IS NULL
+                 ORDER BY CASE r.status WHEN 'waiting' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,
+                          r.requested_at DESC
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py b/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
 index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd0166005d10 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
@@ -11,6 +112,150 @@ index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd01
  TRUSTED = ("/usr/bin", "/bin", "/usr/local/bin")
  # Environment names the helper may need (agent mode credentials, proxies). Values are passed
  # through to his helper as his shell does; they are never read, logged or sent to the TV.
+diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/session.py b/pc-plugin/omarchy-link/lib/omarchy_link/session.py
+index 21f3d985b99ace20ddfa9a6206cf5ac00b6d272f..3cdedeafc00ca8354a8c1b199d687287a920274c 100644
+--- a/pc-plugin/omarchy-link/lib/omarchy_link/session.py
++++ b/pc-plugin/omarchy-link/lib/omarchy_link/session.py
+@@ -89,6 +89,7 @@ class Session:
+         self.last_fp = None
+         self.agent_snap: dict | None = None    # internal (has session ids / cwd), never sent as is
+         self.agent_sig = None
++        self.agent_snap_at = 0.0
+         self.agent_sent = 0.0
+         self.agent_put = 0.0
+         self.agent_was_on = False
+@@ -404,12 +405,16 @@ class Session:
+                     self.widget_agent_sig = None
+                     self.publish(agents={"enabled": False, "preview": False, "agents": [], "at": None})
+                 continue
++            quiet = (not watching and self.agent_sig is not None and self.agent_snap is not None
++                     and not any(a["status"] in ("waiting", "running", "thinking") for a in self.agent_snap["agents"]))
++            if quiet and time.monotonic() - self.agent_snap_at < 3:
++                continue   # nothing active and nobody watching: look every 3 s, not every second
+             try:
+                 snap = agents.snapshot(self.cfg)
+             except Exception as e:  # noqa: BLE001
+                 self.log(f"agent monitor: {e}")
+                 continue
+-            self.agent_snap = snap
++            self.agent_snap, self.agent_snap_at = snap, time.monotonic()
+             pub = agents.public(snap)
+             sig = json.dumps([{k: v for k, v in a.items() if k != "elapsed"} for a in pub["agents"]] + [on],
+                              sort_keys=True)
+diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
+index 52167d2d2ac42bfc5f36becad07678dc3f044246..01d4ade624529c11d30230299e611648f48c6a96 100644
+--- a/pc-plugin/omarchy-link/tests/test_agents.py
++++ b/pc-plugin/omarchy-link/tests/test_agents.py
+@@ -86,6 +86,7 @@ class Redaction(unittest.TestCase):
+ class Base(unittest.TestCase):
+     def setUp(self):
+         helpers.reset_pc_state()
++        agents.clear_caches()
+         for d in (BIN, helpers.HOME / ".grokbot", helpers.HOME / ".hermes"):
+             shutil.rmtree(d, ignore_errors=True)
+         PROJ.mkdir(parents=True, exist_ok=True)
+@@ -95,6 +96,7 @@ class Base(unittest.TestCase):
+ 
+     def tearDown(self):
+         os.environ["PATH"] = self.old_path
++        agents.clear_caches()
+         for d in (BIN, helpers.HOME / ".grokbot", helpers.HOME / ".hermes"):
+             shutil.rmtree(d, ignore_errors=True)
+         helpers.reset_pc_state()
+@@ -106,6 +108,93 @@ class Base(unittest.TestCase):
+ 
+ 
+ 
++class Perf(Base):
++    def test_t3_query_uses_partial_index_and_works_without_it(self):
++        from pathlib import Path
++        from omarchy_link.agents import t3
++        schema = """
++            CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, workspace_root TEXT);
++            CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, project_id TEXT,
++                title TEXT, archived_at TEXT, deleted_at TEXT);
++            CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, status TEXT, requested_at TEXT);
++            CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id TEXT, created_at TEXT,
++                status TEXT, resolved_at TEXT, kind TEXT);
++        """
++        index = ("CREATE INDEX orchestration_v2_projection_runs_recovery_idx ON orchestration_v2_projection_runs"
++                 "(status) WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')")
++        seen, plans = [], []
++        original = sqlite3.connect
++        for with_index in (True, False):
++            with tempfile.TemporaryDirectory(dir=helpers.TMP) as root:
++                path = Path(root) / "userdata" / "statev2.sqlite"
++                path.parent.mkdir()
++                db = sqlite3.connect(path)
++                db.executescript(schema + (index if with_index else ""))
++                db.execute("INSERT INTO projection_projects VALUES('p',?)", (str(PROJ),))
++                db.execute("INSERT INTO orchestration_v2_projection_threads VALUES('t','p','Work',NULL,NULL)")
++                db.executemany("INSERT INTO orchestration_v2_projection_runs VALUES('t',?,?)",
++                               [("running", now()), ("completed", now())])
++                db.commit()
++                db.close()
++
++                def spy(*args, **kwargs):
++                    con = original(*args, **kwargs)
++                    real = con.execute
++
++                    class Wrap:
++                        def __getattr__(self, name):
++                            return getattr(con, name)
++
++                        def execute(self, sql, *a):
++                            if "orchestration_v2_projection_runs r" in sql:
++                                plans.append((with_index, " ".join(r[3] for r in real("EXPLAIN QUERY PLAN " + sql, *a))))
++                            return real(sql, *a)
++                    return Wrap()
++                with patch.dict(os.environ, T3CODE_HOME=root), patch.object(t3.sqlite3, "connect", side_effect=spy):
++                    t3._cache = None
++                    seen.append(self.one(on(agents=["t3-code"]))["status"])
++        self.assertEqual(seen, ["running", "running"])
++        indexed = [p for w, p in plans if w][0]
++        plain = [p for w, p in plans if not w][0]
++        self.assertIn("orchestration_v2_projection_runs_recovery_idx", indexed)
++        self.assertNotIn("recovery_idx", plain)
++
++    def test_discovery_and_parse_caching(self):
++        claude_session(finished=False)
++        f = claude_file()
++        self.assertEqual(self.one(cfg=on(agents=["claude-code"]))["status"], "running")
++        # unchanged file: parsed tail is served from the memo, not re-read
++        with patch.object(agents, "_parse_tail", side_effect=AssertionError("re-parsed")):
++            self.one(cfg=on(agents=["claude-code"]))
++        # modified file: re-parsed, new state seen
++        claude_session(finished=True, pending=False)
++        os.utime(f, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))
++        self.assertEqual(self.one(cfg=on(agents=["claude-code"]))["status"], "done")
++        # new file in a watched directory shows up without waiting for the TTL
++        other = f.with_name("aaaaaaaa-0000-4000-8000-000000000000.jsonl")
++        other.write_text(f.read_text())
++        os.utime(f.parent, ns=(time.time_ns() + 2 * 10**9,) * 2)
++        rows = agents.snapshot(on(agents=["claude-code"]))["agents"]
++        self.assertEqual(len(rows), 2)
++        # expired file (older than the active window) drops out
++        old = time.time() - 3 * 3600
++        os.utime(other, (old, old))
++        self.assertEqual(len(agents.snapshot(on(agents=["claude-code"]))["agents"]), 1)
++        # deleted file is evicted
++        f.unlink()
++        other.unlink()
++        self.assertEqual(agents.snapshot(on(agents=["claude-code"]))["agents"], [])
++        self.assertEqual(agents.tail_json(f), [])
++        self.assertFalse(any(k[0] == str(f) for k in agents._TAIL_MEMO))
++
++    def test_elapsed_keeps_ticking_while_file_is_cached(self):
++        claude_session(finished=False)
++        a = self.one(cfg=on(agents=["claude-code"]))
++        with patch.object(agents.time, "time", return_value=time.time() + 30):
++            b = self.one(cfg=on(agents=["claude-code"]))
++        self.assertGreaterEqual(b["elapsed"], a["elapsed"] + 29)
++
++
+ class Monitor(Base):
+     def test_t3_active_metadata_is_readonly_private_and_clears_finished_threads(self):
+         with tempfile.TemporaryDirectory(dir=helpers.TMP) as root:
 diff --git a/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py b/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7179d5f55f0bc022a4f848c90536d0c2b1fec8a0
