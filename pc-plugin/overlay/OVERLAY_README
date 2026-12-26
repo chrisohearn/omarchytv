@@ -6,6 +6,8 @@ checked against the release's SHA256SUMS:
   f259ccdf2b2240fc403fe182f46d5a2de74682f3ad78d799bc8defe1fc7cf91e  omarchy-tv-pc-plugin-2.24.0.tar.gz
 
 Retains:
+- the `--` separator in PC approval clicks and displayed commands, with tests for values starting with a dash;
+- cleanup of HTTP error responses and the simulated provider’s listening socket;
 - the 210-second Grok reply timeout (omarchy-link/lib/omarchy_link/grokbot.py);
 - the ChatGPT Dot relay tests (omarchy-link/tests/test_chatgpt_dot.py; they load examples/chatgpt-dot/bin/grokbot-ask
   from this repository);

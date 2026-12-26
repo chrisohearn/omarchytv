@@ -36,7 +36,7 @@ class TestEnc(unittest.TestCase):
     def start(self, advertise):
         self.seen = []
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(advertise, self.seen))
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
         tv = {"address": "127.0.0.1", "port": self.srv.server_address[1], "token": base64.b64encode(TOKEN).decode()}

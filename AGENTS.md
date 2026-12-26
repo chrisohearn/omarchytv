@@ -30,7 +30,7 @@ Before building or installing an update, follow the dated-build and live-verific
 | PC plugin tests | From `pc-plugin/`: `python3 -m unittest discover -s omarchy-tv/tests -v` |
 | PC link & ChatGPT Dot tests | `bash pc-plugin/omarchy-link/tests/run.sh`, `python3 -m unittest discover -s pc-plugin/omarchy-link/tests -p test_chatgpt_dot.py -v` (or single suite from `pc-plugin/omarchy-link/tests`: `python3 -m unittest test_agents`) |
 | Homewatch tests | From `homewatch/`: `python3 -m unittest discover -s tests -v` |
-| Mobile companion ADB protocol test | From `mobile-companion/`: `python3 test_adb_protocol.py` *(broken upstream here: requires missing `webos/releases/omarchytv-webos-2.11.0-testing.ipk` and prebuilt `mobile-companion/build/classes`)* |
+| Mobile companion ADB protocol test | From `mobile-companion/`: `python3 test_adb_protocol.py` *(5 scenarios; needs a JDK via `JAVA_HOME` and the org.json 20231013 jar via `JSON_JAR` or the Gradle cache; no Android SDK)* |
 | TV web-app tests | `node --test tizen/*.test.cjs webos/tests/*.test.js` |
 
 Launcher UI tests write PNG evidence to `launcher/app/build/ui-evidence/`.
