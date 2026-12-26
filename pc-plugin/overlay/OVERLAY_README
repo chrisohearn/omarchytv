@@ -16,7 +16,9 @@ Retains:
   omarchy-link/tests/test_agents.py);
 - the backwards Codex limits scan (omarchy-link/lib/omarchy_link/ai/providers/codex.py, omarchy-link/tests/test_ai.py);
 - offline test isolation and the mock TV test's output pipe fix (omarchy-link/tests/helpers.py,
-  omarchy-link/tests/test_mirror.py).
+  omarchy-link/tests/test_mirror.py, omarchy-tv/tests/test_ui.py);
+- the fix for stray gum output before pairing. MCP replies stay valid JSON even when gum is installed
+  (omarchy-tv/lib/omarchy_tv/ui.py, omarchy-tv/tests/test_cli_smoke.py).
 
 Dropped for 2.23.2 (issue #79): the cast change that served small files over plain HTTP on an encrypted link, and its
 test. 2.23.2 makes plaintext serving opt-in and rewrote that upload path, so the hunk no longer applies and its
