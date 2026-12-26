@@ -164,6 +164,24 @@ index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd01
  TRUSTED = ("/usr/bin", "/bin", "/usr/local/bin")
  # Environment names the helper may need (agent mode credentials, proxies). Values are passed
  # through to his helper as his shell does; they are never read, logged or sent to the TV.
+diff --git a/pc-plugin/omarchy-link/mock/mock_tv.py b/pc-plugin/omarchy-link/mock/mock_tv.py
+index 4b13e03aca5c6633ed19a6bc2a78bb9815f2c175..3554404198ea81bff0e771065d2a9a3978d2cd52 100644
+--- a/pc-plugin/omarchy-link/mock/mock_tv.py
++++ b/pc-plugin/omarchy-link/mock/mock_tv.py
+@@ -263,4 +263,6 @@ class MockTV:
+         self.httpd = ThreadingHTTPServer((host, port), handler)
+         self.httpd.daemon_threads = True
++        # Avoid a half-second shutdown wait for each test using a temporary loopback port.
++        self._serve_options = {"poll_interval": 0.05} if host == "127.0.0.1" and port == 0 else {}
+         self.host, self.port = self.httpd.server_address[:2]
+         self.responder = None
+@@ -300,5 +302,5 @@ class MockTV:
+     # -------------------------------------------------------- lifecycle
+     def start(self, mdns_responder: bool = False, mdns_bind=("0.0.0.0", 5353), multicast=True) -> "MockTV":
+-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
++        threading.Thread(target=self.httpd.serve_forever, kwargs=self._serve_options, daemon=True).start()
+         if mdns_responder:
+             self.responder = mdns.Responder(
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/session.py b/pc-plugin/omarchy-link/lib/omarchy_link/session.py
 index 21f3d985b99ace20ddfa9a6206cf5ac00b6d272f..3cdedeafc00ca8354a8c1b199d687287a920274c 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/session.py
@@ -195,7 +213,27 @@ index 21f3d985b99ace20ddfa9a6206cf5ac00b6d272f..3cdedeafc00ca8354a8c1b199d687287
              sig = json.dumps([{k: v for k, v in a.items() if k != "elapsed"} for a in pub["agents"]] + [on],
                               sort_keys=True)
 diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
-index 52167d2d2ac42bfc5f36becad07678dc3f044246..bd9c2ad308c45e6615cd67dd73cdb697c4a74363 100644
+index 52167d2d2ac42bfc5f36becad07678dc3f044246..42fbac13c97c9baee53cfef230d5c10acd1bad62 100644
+--- a/pc-plugin/omarchy-link/tests/test_agents.py
++++ b/pc-plugin/omarchy-link/tests/test_agents.py
+@@ -332,7 +332,6 @@ print("Done: login fixed. key {SECRET}")
+         self.assertEqual(r[-1][1]["error"], "disabled")  # agentControlFromTv defaults to false
+         self.assertFalse(LOG.exists())
+         config.CONFIG_FILE.write_text(json.dumps({**on(), "agentControlFromTv": True, "agentConfirm": False}))
+-        time.sleep(1.2)
+         r = tv.agent_ask(aid, "now run the e2e tests")
+         self.assertEqual([k for k, _ in r], ["agent_ask_state", "agent_answer"], r)
+         self.assertEqual(r[0][1]["state"], "running")
+@@ -345,7 +344,6 @@ print("Done: login fixed. key {SECRET}")
+             r = tv.agent_ask(bad, "" if bad == aid else "hi")
+             self.assertEqual(r[-1][1]["error"], code)
+         claude_session(pending=True)  # working right now: no second writer
+-        time.sleep(1.2)
+         self.assertEqual(tv.agent_ask(aid, "hi")[-1][1]["error"], "busy")
+         old = time.time() - 60
+         os.utime(claude_file(), (old, old))  # waiting on a terminal prompt
+diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
+index 42fbac13c97c9baee53cfef230d5c10acd1bad62..a0e3a4fa60b6f353720ca71549c9d643ea5f4c29 100644
 --- a/pc-plugin/omarchy-link/tests/test_agents.py
 +++ b/pc-plugin/omarchy-link/tests/test_agents.py
 @@ -86,6 +86,7 @@ class Redaction(unittest.TestCase):
@@ -308,7 +346,11 @@ index 52167d2d2ac42bfc5f36becad07678dc3f044246..bd9c2ad308c45e6615cd67dd73cdb697
  class Monitor(Base):
      def test_t3_active_metadata_is_readonly_private_and_clears_finished_threads(self):
          with tempfile.TemporaryDirectory(dir=helpers.TMP) as root:
-@@ -362,15 +451,13 @@ print("Done: login fixed. key {SECRET}")
+diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
+index a0e3a4fa60b6f353720ca71549c9d643ea5f4c29..e15b82a6ad673673649326c12e8df3ebaf3376d2 100644
+--- a/pc-plugin/omarchy-link/tests/test_agents.py
++++ b/pc-plugin/omarchy-link/tests/test_agents.py
+@@ -449,15 +449,13 @@ print("Done: login fixed. key {SECRET}")
          tv = self.start({**on(), "agentControlFromTv": True})
          aid = f"claude-code:{SID[:12]}"
          self.assertIsNotNone(tv.wait_event("agent_activity", lambda d: d.get("agents")))
@@ -327,7 +369,7 @@ index 52167d2d2ac42bfc5f36becad07678dc3f044246..bd9c2ad308c45e6615cd67dd73cdb697
                      return
                  time.sleep(0.1)
          import threading
-@@ -381,7 +468,28 @@ print("Done: login fixed. key {SECRET}")
+@@ -468,7 +466,28 @@ print("Done: login fixed. key {SECRET}")
          self.assertEqual([k for k, _ in r], ["agent_ask_state", "agent_ask_state", "agent_answer"], r)
          self.assertEqual(r[0][1]["state"], "awaiting_approval")
          self.assertEqual(r[-1][1]["text"], "ok")
