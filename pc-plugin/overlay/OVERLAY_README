@@ -21,6 +21,10 @@ Apply from a directory that holds omarchy-link/ and omarchy-tv/ (the PC plugin u
   patch -p2 --fuzz=0 --forward --batch --no-backup-if-mismatch -i pc-plugin.patch
 A hunk that no longer applies is a conflict to resolve, never something to fuzz.
 
+The first test_agents.py diff removes two waits from the resume test. Each request checks the current configuration
+and session without waiting for the activity feed. The second diff adds the existing monitor tests. Regenerating
+the patch can combine these two diffs without changing the result.
+
 Regenerate after a fork change to pc-plugin/ or a new upstream release: extract both release archives into a scratch
 git repository as pc-plugin/omarchy-link and pc-plugin/omarchy-tv, commit them, apply the fork changes, `git add -A`,
 and write `git diff --cached --full-index --src-prefix=a/ --dst-prefix=b/`. Then update the base and checksums above.

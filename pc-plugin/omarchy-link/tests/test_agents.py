@@ -332,7 +332,6 @@ print("Done: login fixed. key {SECRET}")
         self.assertEqual(r[-1][1]["error"], "disabled")  # agentControlFromTv defaults to false
         self.assertFalse(LOG.exists())
         config.CONFIG_FILE.write_text(json.dumps({**on(), "agentControlFromTv": True, "agentConfirm": False}))
-        time.sleep(1.2)
         r = tv.agent_ask(aid, "now run the e2e tests")
         self.assertEqual([k for k, _ in r], ["agent_ask_state", "agent_answer"], r)
         self.assertEqual(r[0][1]["state"], "running")
@@ -345,7 +344,6 @@ print("Done: login fixed. key {SECRET}")
             r = tv.agent_ask(bad, "" if bad == aid else "hi")
             self.assertEqual(r[-1][1]["error"], code)
         claude_session(pending=True)  # working right now: no second writer
-        time.sleep(1.2)
         self.assertEqual(tv.agent_ask(aid, "hi")[-1][1]["error"], "busy")
         old = time.time() - 60
         os.utime(claude_file(), (old, old))  # waiting on a terminal prompt
