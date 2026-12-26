@@ -14,7 +14,9 @@ _HOME = {
     "com.omarchytv.home/android.service.dreams.DreamActivity",
 }
 _SIZE = re.compile(r"[1-9][0-9]*x[1-9][0-9]*\Z")
-_FOREGROUND = r"\b(?:mResumedActivity|topResumedActivity|ResumedActivity|Resumed)\s*[:=]"
+_FOREGROUND = re.compile(r"\b(?:mResumedActivity|topResumedActivity|ResumedActivity|Resumed)\s*[:=]")
+_NULL_FOREGROUND = re.compile(_FOREGROUND.pattern + r"\s*null\s*$")
+_COMPONENT = re.compile(r"\b[\w.]+/[\w.$]+")
 
 
 def _wakefulness(shell):
@@ -22,6 +24,25 @@ def _wakefulness(shell):
     if len(set(wake)) != 1 or wake[0] not in ("Awake", "Asleep", "Dreaming", "Dozing"):
         raise ValueError("unknown wakefulness")
     return wake[0]
+
+
+def _activity_candidates(activities):
+    """Skip unrelated lines in a large activity dump."""
+    if type(activities) is not str:
+        # Preserve splitlines() errors for malformed shell responses.
+        yield from activities.splitlines()
+        return
+    # Every _FOREGROUND label contains "Resumed". Keep the whole line for
+    # word boundaries and component counts, even with multiple hits on it.
+    offset = 0
+    while (hit := activities.find("Resumed", offset)) != -1:
+        start = activities.rfind("\n", 0, hit) + 1
+        end = activities.find("\n", hit)
+        if end == -1:
+            end = len(activities)
+        # Android normally uses LF, but splitlines also handles CR and Unicode.
+        yield from activities[start:end].splitlines()
+        offset = end + 1
 
 
 def _media_states(media):
@@ -86,14 +107,14 @@ def inspect(shell, external_busy=False):
         result["size"] = override[0] if override else physical[0]
         wake = _wakefulness(shell)
         activities = shell("dumpsys activity activities")
-        foreground_lines = [line for line in activities.splitlines()
-                            if re.search(_FOREGROUND, line)]
+        foreground_lines = [line for line in _activity_candidates(activities)
+                            if _FOREGROUND.search(line)]
         foreground = []
         for line in foreground_lines:
-            components = re.findall(r"\b[\w.]+/[\w.$]+", line)
+            components = _COMPONENT.findall(line)
             if len(components) == 1:
                 foreground.append(components[0])
-            elif not components and re.search(_FOREGROUND + r"\s*null\s*$", line):
+            elif not components and _NULL_FOREGROUND.search(line):
                 foreground.append(None)
             else:
                 raise ValueError("unknown foreground activity")
