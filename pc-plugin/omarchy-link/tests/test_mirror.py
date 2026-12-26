@@ -220,7 +220,8 @@ class Mirror(unittest.TestCase):
         tv = MockTV(tvdir, code="123456").start()
         self.addCleanup(tv.close)
         cli("pair", f"127.0.0.1:{tv.port}", "--code", tv.code)
-        sess = subprocess.Popen([helpers.CLI, "session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        # The mock TV observes the updates. An unread stdout pipe can block the session mid-push.
+        sess = subprocess.Popen([helpers.CLI, "session"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, text=True)
         conf = lambda: json.loads((tvdir / "files/omarchytv.json").read_text())
         def wait(pred):
@@ -251,7 +252,6 @@ class Mirror(unittest.TestCase):
         finally:
             sess.stdin.close()
             sess.wait(5)
-            sess.stdout.close()
 
     # ---------------------------------------------------------- other widgets
     def test_claudebar_and_ai_usagebar(self):
