@@ -102,6 +102,39 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(health.reconcile(shell, apply=True)["status"], "failed")
         self.assertFalse(shell.writes())
 
+    def test_foreground_scan_keeps_line_boundaries_and_late_players(self):
+        home = self.shell.activity
+        player = "topResumedActivity=ActivityRecord{abc u0 com.player/.Player t2}"
+        for separator in ("\n", "\r\n", "\r", "\v", "\x85", "\u2028", "\u2029"):
+            with self.subTest(separator=separator):
+                shell = FakeShell()
+                shell.activity = separator.join(["  Hist: org.example/.Other"] * 100 + [home, player])
+                result = health.reconcile(shell, apply=True)
+                self.assertEqual((result["status"], result["errors"]), ("deferred", []))
+                self.assertFalse(shell.writes())
+
+    def test_foreground_scan_keeps_prefix_and_checks_whole_line(self):
+        home = self.shell.activity
+        self.shell.activity = "lastResumedActivity: org.example/.Other\n" + home
+        self.assertEqual(health.reconcile(self.shell)["status"], "drift")
+        for value in ("org.example/.Other " + home, home + " Resumed: org.example/.Other",
+                      "nothing Resumed here", "lastResumedActivity: org.example/.Other"):
+            with self.subTest(value=value):
+                self.shell.activity = value
+                result = health.reconcile(self.shell, apply=True)
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["errors"], ["unknown foreground activity"])
+                self.assertFalse(self.shell.writes())
+
+    def test_non_text_activity_reports_keep_the_original_parse_errors(self):
+        for value, error in ((None, "splitlines"), (self.shell.activity.encode(), "bytes")):
+            with self.subTest(value=value):
+                self.shell.activity = value
+                result = health.reconcile(self.shell, apply=True)
+                self.assertEqual(result["status"], "failed")
+                self.assertIn(error, result["errors"][0])
+                self.assertFalse(self.shell.writes())
+
     def test_known_nonplaying_sessions_and_sleep(self):
         self.shell.power = "mWakefulness=Asleep"
         self.shell.activity = "mResumedActivity: null"
