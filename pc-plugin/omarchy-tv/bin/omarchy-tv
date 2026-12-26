@@ -36,7 +36,7 @@ for cand in (os.environ.get("OMARCHY_LINK_LIB"), os.path.expanduser("~/.local/sh
         if os.path.isfile(exe):
             os.environ.setdefault("OMARCHY_LINK_BIN", os.path.realpath(exe))
         break
-from omarchy_tv import ui, themes, update, banners, webos, mcp_server  # noqa: E402
+from omarchy_tv import ui, mcp_server  # noqa: E402
 from omarchy_tv.i18n import t  # noqa: E402
 
 MENU = [("󰍹  " + t("menu.status"), "status"), ("󰌘  " + t("menu.pair"), "pair"), ("󰖟  " + t("menu.webos"), "webos-serve"),
@@ -56,6 +56,8 @@ def client(*, mcp=False):
 
 
 def cmd_themes(args):
+    from omarchy_tv import themes
+
     sub = args[0] if args else None
     if sub is None:
         subs = {t("themes.push"): "push", t("themes.list"): "list", t("themes.select"): "select", t("themes.delete"): "delete"}
@@ -101,6 +103,8 @@ def cmd_themes(args):
 
 
 def cmd_icons(args):
+    from omarchy_tv import banners
+
     sub = args[0] if args else None
     if sub is None:
         subs = {t("icons.push"): "push", t("icons.list"): "list", t("icons.delete"): "delete"}
@@ -313,6 +317,8 @@ def cmd_handoff(args):
 
 
 def cmd_webos_serve(args):
+    from omarchy_tv import webos
+
     port = int(args[args.index("--port") + 1]) if "--port" in args else 8765
     bind = args[args.index("--bind") + 1] if "--bind" in args else "0.0.0.0"
     once = "--once" in args
@@ -397,6 +403,8 @@ def main(argv):
         ui.say(str(stats.payload(config.load_config())))
         return 0
     if cmd == "update":
+        from omarchy_tv import update
+
         apk = rest[0] if rest and not rest[0].startswith("-") else ui.ask(t("update.apk_prompt"))
         tv = rest[rest.index("--tv") + 1] if "--tv" in rest else (rest[rest.index("--device") + 1] if "--device" in rest else None)
         return update.update(apk, tv, dry_run="--dry-run" in rest, yes="--yes" in rest)

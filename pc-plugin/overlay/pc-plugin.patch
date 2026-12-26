@@ -1,3 +1,224 @@
+diff --git a/pc-plugin/omarchy-tv/bin/omarchy-tv b/pc-plugin/omarchy-tv/bin/omarchy-tv
+index e0888d62f202ceb4f1d669d921997c8dbdb75426..44fca6eb4829e5c1af5b40923a4b6c549c654655 100755
+--- a/pc-plugin/omarchy-tv/bin/omarchy-tv
++++ b/pc-plugin/omarchy-tv/bin/omarchy-tv
+@@ -43,7 +43,7 @@ for cand in (os.environ.get("OMARCHY_LINK_LIB"), os.path.expanduser("~/.local/sh
+         if os.path.isfile(exe):
+             os.environ.setdefault("OMARCHY_LINK_BIN", os.path.realpath(exe))
+         break
+-from omarchy_tv import ui, themes, update, banners, webos, mcp_server  # noqa: E402
++from omarchy_tv import ui, mcp_server  # noqa: E402
+ from omarchy_tv.i18n import t  # noqa: E402
+
+ MENU = [("󰍹  " + t("menu.status"), "status"), ("󰌘  " + t("menu.pair"), "pair"), ("󰖟  " + t("menu.webos"), "webos-serve"),
+@@ -61,6 +61,8 @@ def client():
+
+
+ def cmd_themes(args):
++    from omarchy_tv import themes
++
+     sub = args[0] if args else None
+     if sub is None:
+         subs = {t("themes.push"): "push", t("themes.list"): "list", t("themes.select"): "select", t("themes.delete"): "delete"}
+@@ -106,6 +108,8 @@ def cmd_themes(args):
+
+
+ def cmd_icons(args):
++    from omarchy_tv import banners
++
+     sub = args[0] if args else None
+     if sub is None:
+         subs = {t("icons.push"): "push", t("icons.list"): "list", t("icons.delete"): "delete"}
+@@ -318,6 +322,8 @@ def cmd_handoff(args):
+
+
+ def cmd_webos_serve(args):
++    from omarchy_tv import webos
++
+     port = int(args[args.index("--port") + 1]) if "--port" in args else 8765
+     bind = args[args.index("--bind") + 1] if "--bind" in args else None   # 2.23.3: localhost + the LAN address, not 0.0.0.0
+     once = "--once" in args
+@@ -541,6 +547,8 @@ def main(argv):
+         ui.say(str(stats.payload(config.load_config())))
+         return 0
+     if cmd == "update":
++        from omarchy_tv import update
++
+         apk = rest[0] if rest and not rest[0].startswith("-") else ui.ask(t("update.apk_prompt"))
+         tv = rest[rest.index("--tv") + 1] if "--tv" in rest else (rest[rest.index("--device") + 1] if "--device" in rest else None)
+         return update.update(apk, tv, dry_run="--dry-run" in rest, yes="--yes" in rest)
+diff --git a/pc-plugin/omarchy-tv/lib/omarchy_tv/bridge_client.py b/pc-plugin/omarchy-tv/lib/omarchy_tv/bridge_client.py
+index a478d30048ed927c334966d00d57917b2f9e1588..671bec147d95bc05cbceb9437379416012148e1f 100644
+--- a/pc-plugin/omarchy-tv/lib/omarchy_tv/bridge_client.py
++++ b/pc-plugin/omarchy-tv/lib/omarchy_tv/bridge_client.py
+@@ -9,8 +9,6 @@ from __future__ import annotations
+ import http.client
+ import json
+
+-from . import webos
+-
+
+ class BridgeError(Exception):
+     def __init__(self, status: int, data: dict):
+@@ -23,6 +21,8 @@ class BridgeClient:
+     SUPPORTED = ("/v1/notify", "/v1/page", "/v1/ask", "/v1/theme", "/v1/status")   # not /v1/ask/<id> POST: the TV answers
+
+     def __init__(self, host: str = "127.0.0.1", port: int = 8765, token: str | None = None):
++        from . import webos
++
+         self.host, self.port = host, port
+         self.token = token if token is not None else webos.bridge_agent_token()   # the agents' key, not the TV's
+
+diff --git a/pc-plugin/omarchy-tv/lib/omarchy_tv/mcp_server.py b/pc-plugin/omarchy-tv/lib/omarchy_tv/mcp_server.py
+index 66fbb5c6a767c556207305f1eebeb8038841bd96..f4b3e39f2e4a503ca2220956b310519be50c2d8f 100644
+--- a/pc-plugin/omarchy-tv/lib/omarchy_tv/mcp_server.py
++++ b/pc-plugin/omarchy-tv/lib/omarchy_tv/mcp_server.py
+@@ -18,20 +18,15 @@ from __future__ import annotations
+
+ from . import VERSION
+
+-import hmac
+ import json
+ import os
+ import re
+-import secrets
+ import shutil
+ import subprocess
+ import sys
+ import threading
+-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from pathlib import Path
+
+-from . import themes
+-
+ TOKEN_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "omarchy-tv" / "mcp-token"
+
+ ALLOWED_TOOLS = (
+@@ -428,6 +423,8 @@ def allowed(tool: str, scope: str) -> bool:
+
+
+ def ensure_token(path: Path | None = None) -> str:
++    import secrets
++
+     p = path or TOKEN_FILE
+     if p.is_file():
+         tok = p.read_text(encoding="utf-8").strip()
+@@ -503,12 +500,15 @@ def _call_tool(name: str, args: dict, c, max_level: str = "alert") -> dict:
+     if name == "tv_status":
+         return c.status()
+     if name == "tv_list_themes":
++        from . import themes
+         return themes.list_tv(c)
+     if name == "tv_set_theme":
++        from . import themes
+         tname = str(args.get("name", "")).strip()
+         bg = int(args.get("bg", 0) or 0)
+         return themes.select(c, tname, bg)
+     if name == "tv_push_theme":
++        from . import themes
+         tname = str(args.get("name", "")).strip()
+         found = [th for th in themes.user_themes() if th.name == tname]
+         if not found:
+@@ -823,7 +823,11 @@ def serve_stdio(tv_client_factory, scope: str = "control", max_level: str = "ale
+
+ def create_http_server(tv_client_factory, token: str, host: str = "127.0.0.1", port: int = 8990,
+                        tailnet_only: bool = False, scope: str = "control", require_access: bool = False,
+-                       verifier=None, max_level: str = "alert") -> ThreadingHTTPServer:
++                       verifier=None, max_level: str = "alert"):
++    """Return a ThreadingHTTPServer, keeping the HTTP server imports out of stdio discovery."""
++    import hmac
++    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++
+     expected = f"Bearer {token}"
+
+     class Handler(BaseHTTPRequestHandler):
+diff --git a/pc-plugin/omarchy-tv/tests/test_cli_v213.py b/pc-plugin/omarchy-tv/tests/test_cli_v213.py
+index 61c4587e99804e8ac732b9956b8ab1b60a830612..539abd02854c3f8df2ed32a8018668d40c729ad7 100644
+--- a/pc-plugin/omarchy-tv/tests/test_cli_v213.py
++++ b/pc-plugin/omarchy-tv/tests/test_cli_v213.py
+@@ -1,5 +1,6 @@
+ """2.13.0-beta CLI checks: snippets and iptv (no TV needed; the link client is faked)."""
+ import contextlib, importlib.machinery, importlib.util, io, os, unittest
++from unittest import mock
+
+ BIN = os.path.join(os.path.dirname(__file__), "..", "bin", "omarchy-tv")
+ loader = importlib.machinery.SourceFileLoader("omarchy_tv_cli", BIN)
+@@ -27,6 +28,21 @@ class TestCliV213(unittest.TestCase):
+     def use(self, state):
+         fc = FakeClient(state); cli.client = lambda: fc; return fc
+
++    def test_desktop_commands_still_reach_their_handlers(self):
++        tv = self.use({})
++        with mock.patch("omarchy_tv.themes.list_tv", return_value={}) as themes:
++            self.assertEqual(cli.cmd_themes(["list"]), 0)
++            themes.assert_called_once_with(tv)
++        with mock.patch("omarchy_tv.banners.list_tv", return_value={}) as banners:
++            self.assertEqual(cli.cmd_icons(["list"]), 0)
++            banners.assert_called_once_with(tv)
++        with mock.patch("omarchy_tv.webos.serve", return_value=0) as serve:
++            self.assertEqual(cli.cmd_webos_serve(["--bind", "127.0.0.1", "--once"]), 0)
++            serve.assert_called_once_with(bind="127.0.0.1", port=8765, once=True)
++        with mock.patch("omarchy_tv.update.update", return_value=0) as update:
++            self.assertEqual(cli.main(["omarchy-tv", "update", "sample.apk", "--dry-run"]), 0)
++            update.assert_called_once_with("sample.apk", None, dry_run=True, yes=False)
++
+     def test_snippets_lists_chapters(self):
+         buf = io.StringIO()
+         with contextlib.redirect_stdout(buf):
+diff --git a/pc-plugin/omarchy-tv/tests/test_mcp_startup.py b/pc-plugin/omarchy-tv/tests/test_mcp_startup.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d31c2392fcde522719257cf0c33698f8518ca92c
+--- /dev/null
++++ b/pc-plugin/omarchy-tv/tests/test_mcp_startup.py
+@@ -0,0 +1,48 @@
++"""Exercise the launcher in a fresh interpreter, before any TV has been paired."""
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++PROBE = """
++import runpy, sys
++sys.argv = sys.argv[1:]
++try:
++    runpy.run_path(sys.argv[0], run_name="__main__")
++finally:
++    unused = {"http.server", "omarchy_tv.webos", "omarchy_tv.themes", "omarchy_tv.banners",
++              "omarchy_tv.update", "omarchy_link.client"}
++    loaded = unused.intersection(sys.modules)
++    if loaded:
++        raise AssertionError(sorted(loaded))
++"""
++
++
++class StdioStartupTest(unittest.TestCase):
++    def test_discovery_leaves_desktop_and_http_modules_unloaded(self):
++        requests = [
++            {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
++            {"jsonrpc": "2.0", "method": "notifications/initialized"},
++            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
++            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "unknown"}},
++            {"jsonrpc": "2.0", "id": 4, "method": "ping"},
++        ]
++        modes = [[], ["--stdio"]]
++        if (ROOT / "lib/omarchy_tv/bridge_client.py").is_file():
++            modes.append(["--stdio", "--bridge", "--scope", "read"])
++        for flags in modes:
++            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as home:
++                result = subprocess.run(
++                    [sys.executable, "-I", "-B", "-c", PROBE, str(ROOT / "bin/omarchy-tv"), "mcp", *flags],
++                    input="".join(json.dumps(r) + "\n" for r in requests), capture_output=True, text=True,
++                    env={"HOME": home, "PATH": home, "LANG": "C"}, timeout=10)
++                self.assertEqual(result.returncode, 0, result.stderr)
++                replies = [json.loads(line) for line in result.stdout.splitlines()]
++                self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
++                self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "omarchy-tv-mcp")
++                self.assertIn("tv_status", [t["name"] for t in replies[1]["result"]["tools"]])
++                self.assertEqual(replies[2]["error"]["code"], -32601)
++                self.assertEqual(replies[3]["result"], {})
 diff --git a/pc-plugin/omarchy-link/docs/AGENTS.md b/pc-plugin/omarchy-link/docs/AGENTS.md
 index aaef4762eec8a37d4d89db4d3805916200150487..e461a929d6d02e3072a1a01fb852ccc707b2dd45 100644
 --- a/pc-plugin/omarchy-link/docs/AGENTS.md

@@ -15,19 +15,14 @@ from __future__ import annotations
 
 from . import VERSION
 
-import hmac
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-
-from . import themes
 
 TOKEN_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "omarchy-tv" / "mcp-token"
 
@@ -98,6 +93,8 @@ ALLOWED_TOOLS = (
 
 
 def ensure_token(path: Path | None = None) -> str:
+    import secrets
+
     p = path or TOKEN_FILE
     if p.is_file():
         tok = p.read_text(encoding="utf-8").strip()
@@ -159,12 +156,15 @@ def _call_tool(name: str, args: dict, c) -> dict:
     if name == "tv_status":
         return c.status()
     if name == "tv_list_themes":
+        from . import themes
         return themes.list_tv(c)
     if name == "tv_set_theme":
+        from . import themes
         tname = str(args.get("name", "")).strip()
         bg = int(args.get("bg", 0) or 0)
         return themes.select(c, tname, bg)
     if name == "tv_push_theme":
+        from . import themes
         tname = str(args.get("name", "")).strip()
         found = [th for th in themes.user_themes() if th.name == tname]
         if not found:
@@ -197,7 +197,11 @@ def serve_stdio(tv_client_factory) -> int:
     return 0
 
 
-def create_http_server(tv_client_factory, token: str, host: str = "127.0.0.1", port: int = 8990) -> ThreadingHTTPServer:
+def create_http_server(tv_client_factory, token: str, host: str = "127.0.0.1", port: int = 8990):
+    """Return a ThreadingHTTPServer, keeping the HTTP server imports out of stdio discovery."""
+    import hmac
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
     expected = f"Bearer {token}"
 
     class Handler(BaseHTTPRequestHandler):
