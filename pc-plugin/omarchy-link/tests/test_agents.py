@@ -360,15 +360,13 @@ print("Done: login fixed. key {SECRET}")
         tv = self.start({**on(), "agentControlFromTv": True})
         aid = f"claude-code:{SID[:12]}"
         self.assertIsNotNone(tv.wait_event("agent_activity", lambda d: d.get("agents")))
-        rid_box = {}
+        command = []
 
         def approve_soon():
             for _ in range(100):
                 if LOG.exists() and "agents approve" in LOG.read_text():
-                    tok = LOG.read_text().split("agents approve ")[1].split()[0]
-                    rid_box["token"] = tok
-                    self.assertIn("TV asks Claude (shop): deploy please", LOG.read_text())
-                    cli("agents", "approve", tok)
+                    command.extend(LOG.read_text().split(f" --exec {helpers.CLI} ", 1)[1].split())
+                    cli(*command)
                     return
                 time.sleep(0.1)
         import threading
@@ -379,7 +377,28 @@ print("Done: login fixed. key {SECRET}")
         self.assertEqual([k for k, _ in r], ["agent_ask_state", "agent_ask_state", "agent_answer"], r)
         self.assertEqual(r[0][1]["state"], "awaiting_approval")
         self.assertEqual(r[-1][1]["text"], "ok")
-        self.assertEqual(cli("agents", "approve", rid_box["token"], check=False).returncode, 1)  # one-shot
+        self.assertIn("TV asks Claude (shop): deploy please", LOG.read_text())
+        self.assertEqual(cli(*command, check=False).returncode, 1)  # one-shot
+
+    def test_approval_commands_with_leading_dash(self):
+        agent = {"id": "example", "agentName": "Example"}
+        for tool in ("omarchy-notification-send", "notify-send"):
+            with self.subTest(tool=tool):
+                with patch.object(shutil, "which", side_effect=lambda name: name if name == tool else None), \
+                        patch.object(agent_ask.secrets, "token_urlsafe", return_value="-example"), \
+                        patch.object(subprocess, "Popen") as send:
+                    token = agent_ask.request_approval(agent, "test", helpers.CLI)
+                self.assertEqual(token, "-example")
+                argv = send.call_args.args[0]
+                if tool == "omarchy-notification-send":
+                    command = argv[argv.index("--exec") + 1:]
+                    self.assertEqual(command[0], helpers.CLI)
+                else:
+                    command = argv[-1].rsplit("(", 1)[1].removesuffix(")").split()
+                    self.assertEqual(command[0], "omarchy-link")
+                cli(*command[1:])
+                self.assertTrue(agent_ask.wait_approval(token, timeout=1))
+                self.assertEqual(cli(*command[1:], check=False).returncode, 1)
 
     def test_theme_prompt(self):
         tv = self.start({}, agents_on_tv=False)

@@ -1,3 +1,16 @@
+diff --git a/pc-plugin/omarchy-link/docs/AGENTS.md b/pc-plugin/omarchy-link/docs/AGENTS.md
+index aaef4762eec8a37d4d89db4d3805916200150487..e461a929d6d02e3072a1a01fb852ccc707b2dd45 100644
+--- a/pc-plugin/omarchy-link/docs/AGENTS.md
++++ b/pc-plugin/omarchy-link/docs/AGENTS.md
+@@ -56,7 +56,7 @@ The T3 reader samples at most once every five seconds. It prefers a running or w
+
+ Settings in `config.json`:
+ - `"agentControlFromTv": true` turns asks on (default **false**).
+-- `"agentConfirm": true` (the default) means every instruction first shows a PC notification ("TV asks Claude (shop): …"). Nothing runs until you click it (`omarchy-link agents approve <token>`, one-shot, 2-minute expiry).
++- `"agentConfirm": true` (the default) means every instruction first shows a PC notification ("TV asks Claude (shop): …"). Nothing runs until you click it (`omarchy-link agents approve -- <token>`, one-shot, 2-minute expiry).
+ - `"agentToolApprovalFromTv": true` (default **false**) is the only way TV instructions get edit or write permission:
+   - Claude: `acceptEdits`;
+   - Codex: `workspace-write`;
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py b/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py
 index 97d18a8b78d100df86fe0e10536ae3059c5236c8..806599fb07396edb4a70ef19052fd43acbcf5ea3 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/agents/__init__.py
@@ -86,6 +99,31 @@ index 97d18a8b78d100df86fe0e10536ae3059c5236c8..806599fb07396edb4a70ef19052fd43a
          try:
              m = os.stat(f).st_mtime
          except OSError:
+diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/agents/ask.py b/pc-plugin/omarchy-link/lib/omarchy_link/agents/ask.py
+index 8efe778a80a94bc82bd8a58b62e9b1d77eeab059..4dfc2346ed11b717cad13f4cad8e316a29896664 100644
+--- a/pc-plugin/omarchy-link/lib/omarchy_link/agents/ask.py
++++ b/pc-plugin/omarchy-link/lib/omarchy_link/agents/ask.py
+@@ -109,7 +109,7 @@ def pending_dir() -> Path:
+
+
+ def request_approval(a: dict, text: str, exe: str) -> str:
+-    """Show a PC notification; clicking it runs `omarchy-link agents approve <token>`."""
++    """Show a PC notification; clicking it runs `omarchy-link agents approve -- <token>`."""
+     tool = shutil.which("omarchy-notification-send") or shutil.which("notify-send")
+     if not tool:
+         raise AskError("cannot_confirm", "no notification tool to confirm on the PC (or set agentConfirm: false)")
+@@ -119,9 +119,9 @@ def request_approval(a: dict, text: str, exe: str) -> str:
+     config.write_json_private(p, rec)
+     body = f"TV asks {a['agentName']} ({a.get('project') or '?'}): {short(text, 120)}  Click to run."
+     if os.path.basename(tool) == "omarchy-notification-send":
+-        argv = [tool, "-g", "󰚩", "OmarchyTV → agent", body, "--exec", exe, "agents", "approve", token]
++        argv = [tool, "-g", "󰚩", "OmarchyTV → agent", body, "--exec", exe, "agents", "approve", "--", token]
+     else:  # plain notify-send: no click action; approve with the printed command
+-        argv = [tool, "-a", "omarchy-link", "OmarchyTV → agent", body + f"  (omarchy-link agents approve {token})"]
++        argv = [tool, "-a", "omarchy-link", "OmarchyTV → agent", body + f"  (omarchy-link agents approve -- {token})"]
+     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      start_new_session=True)
+     return token
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py b/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py
 index 9dced3d7e98faf996fbe46781c2c06b78a1de6ce..cc48b501011adfadfe25d45746fc39a939dd27fa 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/agents/t3.py
@@ -99,6 +137,20 @@ index 9dced3d7e98faf996fbe46781c2c06b78a1de6ce..cc48b501011adfadfe25d45746fc39a9
                    AND t.archived_at IS NULL AND t.deleted_at IS NULL
                  ORDER BY CASE r.status WHEN 'waiting' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,
                           r.requested_at DESC
+diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/ai/__init__.py b/pc-plugin/omarchy-link/lib/omarchy_link/ai/__init__.py
+index 3660b89e0ec271503cd827ad32744beeb376d6ca..b9e04e9ecbabe7ed31b53f4c4106fd266c603fee 100644
+--- a/pc-plugin/omarchy-link/lib/omarchy_link/ai/__init__.py
++++ b/pc-plugin/omarchy-link/lib/omarchy_link/ai/__init__.py
+@@ -90,7 +90,8 @@ class Context:
+         except urllib.error.HTTPError as e:
+             detail = ""
+             try:
+-                detail = json.loads(e.read(65536)).get("error", "")
++                with e:
++                    detail = json.loads(e.read(65536)).get("error", "")
+                 detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
+             except (ValueError, AttributeError, OSError):
+                 pass
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py b/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
 index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd0166005d10 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
@@ -143,7 +195,7 @@ index 21f3d985b99ace20ddfa9a6206cf5ac00b6d272f..3cdedeafc00ca8354a8c1b199d687287
              sig = json.dumps([{k: v for k, v in a.items() if k != "elapsed"} for a in pub["agents"]] + [on],
                               sort_keys=True)
 diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
-index 52167d2d2ac42bfc5f36becad07678dc3f044246..01d4ade624529c11d30230299e611648f48c6a96 100644
+index 52167d2d2ac42bfc5f36becad07678dc3f044246..bd9c2ad308c45e6615cd67dd73cdb697c4a74363 100644
 --- a/pc-plugin/omarchy-link/tests/test_agents.py
 +++ b/pc-plugin/omarchy-link/tests/test_agents.py
 @@ -86,6 +86,7 @@ class Redaction(unittest.TestCase):
@@ -256,6 +308,67 @@ index 52167d2d2ac42bfc5f36becad07678dc3f044246..01d4ade624529c11d30230299e611648
  class Monitor(Base):
      def test_t3_active_metadata_is_readonly_private_and_clears_finished_threads(self):
          with tempfile.TemporaryDirectory(dir=helpers.TMP) as root:
+@@ -362,15 +451,13 @@ print("Done: login fixed. key {SECRET}")
+         tv = self.start({**on(), "agentControlFromTv": True})
+         aid = f"claude-code:{SID[:12]}"
+         self.assertIsNotNone(tv.wait_event("agent_activity", lambda d: d.get("agents")))
+-        rid_box = {}
++        command = []
+
+         def approve_soon():
+             for _ in range(300):   # 30 s: under a parallel gradle build the PC side can be slow
+                 if LOG.exists() and "agents approve" in LOG.read_text():
+-                    tok = LOG.read_text().split("agents approve ")[1].split()[0]
+-                    rid_box["token"] = tok
+-                    self.assertIn("TV asks Claude (shop): deploy please", LOG.read_text())
+-                    cli("agents", "approve", tok)
++                    command.extend(LOG.read_text().split(f" --exec {helpers.CLI} ", 1)[1].split())
++                    cli(*command)
+                     return
+                 time.sleep(0.1)
+         import threading
+@@ -381,7 +468,28 @@ print("Done: login fixed. key {SECRET}")
+         self.assertEqual([k for k, _ in r], ["agent_ask_state", "agent_ask_state", "agent_answer"], r)
+         self.assertEqual(r[0][1]["state"], "awaiting_approval")
+         self.assertEqual(r[-1][1]["text"], "ok")
+-        self.assertEqual(cli("agents", "approve", rid_box["token"], check=False).returncode, 1)  # one-shot
++        self.assertIn("TV asks Claude (shop): deploy please", LOG.read_text())
++        self.assertEqual(cli(*command, check=False).returncode, 1)  # one-shot
++
++    def test_approval_commands_with_leading_dash(self):
++        agent = {"id": "example", "agentName": "Example"}
++        for tool in ("omarchy-notification-send", "notify-send"):
++            with self.subTest(tool=tool):
++                with patch.object(shutil, "which", side_effect=lambda name: name if name == tool else None), \
++                        patch.object(agent_ask.secrets, "token_urlsafe", return_value="-example"), \
++                        patch.object(subprocess, "Popen") as send:
++                    token = agent_ask.request_approval(agent, "test", helpers.CLI)
++                self.assertEqual(token, "-example")
++                argv = send.call_args.args[0]
++                if tool == "omarchy-notification-send":
++                    command = argv[argv.index("--exec") + 1:]
++                    self.assertEqual(command[0], helpers.CLI)
++                else:
++                    command = argv[-1].rsplit("(", 1)[1].removesuffix(")").split()
++                    self.assertEqual(command[0], "omarchy-link")
++                cli(*command[1:])
++                self.assertTrue(agent_ask.wait_approval(token, timeout=1))
++                self.assertEqual(cli(*command[1:], check=False).returncode, 1)
+
+     def test_theme_prompt(self):
+         tv = self.start({}, agents_on_tv=False)
+diff --git a/pc-plugin/omarchy-link/tests/test_ai.py b/pc-plugin/omarchy-link/tests/test_ai.py
+index a27a826dd76f1809b3e997153dd78a83974cdf66..d20652b17542c69086229c1211dbd344a2debd97 100644
+--- a/pc-plugin/omarchy-link/tests/test_ai.py
++++ b/pc-plugin/omarchy-link/tests/test_ai.py
+@@ -69,6 +69,7 @@ class AiTest(unittest.TestCase):
+     @classmethod
+     def tearDownClass(cls):
+         cls.srv.shutdown()
++        cls.srv.server_close()
+
+     def setUp(self):
+         helpers.reset_pc_state()
 diff --git a/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py b/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7179d5f55f0bc022a4f848c90536d0c2b1fec8a0

@@ -58,7 +58,7 @@ The T3 Home widget shows up to three threads. Larger app cards leave room for fe
 
 Settings in `config.json`:
 - `"agentControlFromTv": true` turns asks on (default **false**).
-- `"agentConfirm": true` (the default) means every instruction first shows a PC notification ("TV asks Claude (shop): …"). Nothing runs until you click it (`omarchy-link agents approve <token>`, one-shot, 2-minute expiry).
+- `"agentConfirm": true` (the default) means every instruction first shows a PC notification ("TV asks Claude (shop): …"). Nothing runs until you click it (`omarchy-link agents approve -- <token>`, one-shot, 2-minute expiry).
 - `"agentToolApprovalFromTv": true` (default **false**) is the only way TV instructions get edit or write permission:
   - Claude: `acceptEdits`;
   - Codex: `workspace-write`;
