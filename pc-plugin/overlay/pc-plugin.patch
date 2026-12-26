@@ -161,7 +161,27 @@ index 21f3d985b99ace20ddfa9a6206cf5ac00b6d272f..3cdedeafc00ca8354a8c1b199d687287
              sig = json.dumps([{k: v for k, v in a.items() if k != "elapsed"} for a in pub["agents"]] + [on],
                               sort_keys=True)
 diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
-index 52167d2d2ac42bfc5f36becad07678dc3f044246..01d4ade624529c11d30230299e611648f48c6a96 100644
+index 52167d2d2ac42bfc5f36becad07678dc3f044246..42fbac13c97c9baee53cfef230d5c10acd1bad62 100644
+--- a/pc-plugin/omarchy-link/tests/test_agents.py
++++ b/pc-plugin/omarchy-link/tests/test_agents.py
+@@ -332,7 +332,6 @@ print("Done: login fixed. key {SECRET}")
+         self.assertEqual(r[-1][1]["error"], "disabled")  # agentControlFromTv defaults to false
+         self.assertFalse(LOG.exists())
+         config.CONFIG_FILE.write_text(json.dumps({**on(), "agentControlFromTv": True, "agentConfirm": False}))
+-        time.sleep(1.2)
+         r = tv.agent_ask(aid, "now run the e2e tests")
+         self.assertEqual([k for k, _ in r], ["agent_ask_state", "agent_answer"], r)
+         self.assertEqual(r[0][1]["state"], "running")
+@@ -345,7 +344,6 @@ print("Done: login fixed. key {SECRET}")
+             r = tv.agent_ask(bad, "" if bad == aid else "hi")
+             self.assertEqual(r[-1][1]["error"], code)
+         claude_session(pending=True)  # working right now: no second writer
+-        time.sleep(1.2)
+         self.assertEqual(tv.agent_ask(aid, "hi")[-1][1]["error"], "busy")
+         old = time.time() - 60
+         os.utime(claude_file(), (old, old))  # waiting on a terminal prompt
+diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
+index 42fbac13c97c9baee53cfef230d5c10acd1bad62..a0e3a4fa60b6f353720ca71549c9d643ea5f4c29 100644
 --- a/pc-plugin/omarchy-link/tests/test_agents.py
 +++ b/pc-plugin/omarchy-link/tests/test_agents.py
 @@ -86,6 +86,7 @@ class Redaction(unittest.TestCase):
