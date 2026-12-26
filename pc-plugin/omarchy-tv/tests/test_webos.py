@@ -57,7 +57,7 @@ class WebOSBridgeTest(IsolatedBridgeTest):
     def test_status_and_themes_endpoints(self):
         srv = HTTPServer(("127.0.0.1", 0), webos.WebOSHandler)
         port = srv.server_port
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         t.start()
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/status", timeout=5) as r:
@@ -160,7 +160,7 @@ class GrokbotBridgeTest(IsolatedBridgeTest):
         self.patch(mock.patch.object(webos, "_grokbot", return_value=self.fake))
         self.patch(mock.patch.object(webos, "_last_ask", 0.0))
         self.srv = HTTPServer(("127.0.0.1", 0), webos.WebOSHandler)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_port}"
 
     def tearDown(self):
@@ -571,7 +571,7 @@ class OfficeAssistantBridgeTest(IsolatedBridgeTest):
                  mock.patch.object(webos, "build_office_payload", side_effect=lambda _cfg: {"bots": link_office.bots()}), \
                  HTTPServer(("127.0.0.1", 0), webos.WebOSHandler) as srv:
                 self.base = f"http://127.0.0.1:{srv.server_port}"
-                threading.Thread(target=srv.serve_forever, daemon=True).start()
+                threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
                 try:
                     token = webos.bridge_token()
                     status, reply = self.post("/v1/ai/ask", {"text": "first", "provider": ids[0]}, token)

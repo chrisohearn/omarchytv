@@ -86,8 +86,7 @@ class Redaction(unittest.TestCase):
 class Base(unittest.TestCase):
     def setUp(self):
         helpers.reset_pc_state()
-        for d in (BIN, helpers.HOME / ".grokbot", helpers.HOME / ".hermes"):
-            shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(BIN, ignore_errors=True)
         PROJ.mkdir(parents=True, exist_ok=True)
         LOG.unlink(missing_ok=True)
         self.old_path = os.environ["PATH"]
@@ -95,8 +94,7 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         os.environ["PATH"] = self.old_path
-        for d in (BIN, helpers.HOME / ".grokbot", helpers.HOME / ".hermes"):
-            shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(BIN, ignore_errors=True)
         helpers.reset_pc_state()
 
     def one(self, cfg=None, agent=None):

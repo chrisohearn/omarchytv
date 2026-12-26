@@ -91,7 +91,7 @@ class OfficeTest(unittest.TestCase):
     def test_bridge_serves_get_v1_office(self):
         office.save(office.clean({"bots": [{"name": "Herald", "status": "working"}], "usage": {"weekly_pct": 46.3}}))
         srv = HTTPServer(("127.0.0.1", 0), webos.WebOSHandler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         t.start()
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/v1/office", timeout=5) as r:
@@ -102,6 +102,7 @@ class OfficeTest(unittest.TestCase):
             self.assertEqual(j["usage"]["weekly_pct"], 46.3)
         finally:
             srv.shutdown()
+            srv.server_close()
 
     def test_provider_defaults_to_grok_and_stays_a_short_word(self):
         d = office.clean({"bots": [{"name": "A"}, {"name": "B", "provider": "Claude"}, {"name": "C", "provider": "ChatGPT"},
@@ -165,7 +166,7 @@ class OfficeTest(unittest.TestCase):
             def merge(d):
                 return d
         srv = HTTPServer(("127.0.0.1", 0), webos.WebOSHandler)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
         def post(body, token):
             req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/v1/office/hire", data=json.dumps(body).encode(), method="POST",
@@ -174,7 +175,8 @@ class OfficeTest(unittest.TestCase):
                 with urllib.request.urlopen(req, timeout=5) as r:
                     return r.status, json.loads(r.read())
             except urllib.error.HTTPError as e:
-                return e.code, json.loads(e.read())
+                with e:
+                    return e.code, json.loads(e.read())
         try:
             with mock.patch.object(webos, "_link_mod", lambda n: Lo if n == "office" else None), \
                     mock.patch.object(webos, "ASK_GAP_S", 0), mock.patch.object(webos, "TOKEN_FILE", Path(self.tmp.name, "tok")):
@@ -187,6 +189,7 @@ class OfficeTest(unittest.TestCase):
             self.assertEqual(Lo.calls[0], ("Scout", "chatgpt", "Finds things", ""))
         finally:
             srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

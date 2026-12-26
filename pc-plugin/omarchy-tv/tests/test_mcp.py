@@ -7,6 +7,7 @@ import threading
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from omarchy_tv import mcp_server
 
 
@@ -95,7 +96,7 @@ class TestMcpServer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tok = mcp_server.ensure_token(Path(tmp) / "mcp-token")
             srv = mcp_server.create_http_server(lambda: tv, tok, "127.0.0.1", 0)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
             port = srv.server_address[1]
             try:
                 # 1. Missing/wrong token -> 401
@@ -116,6 +117,7 @@ class TestMcpServer(unittest.TestCase):
                 c.close()
             finally:
                 srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

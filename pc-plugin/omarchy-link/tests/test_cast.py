@@ -420,16 +420,18 @@ class CastE2E(unittest.TestCase):
         for bad in (srv.url.replace(srv.token, "x" * 32), srv.url.rsplit("/", 1)[0] + "/other.mp3"):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(bad, timeout=5)
-            self.assertEqual(e.exception.code, 404)
+            with e.exception:
+                self.assertEqual(e.exception.code, 404)
         other = cast.FileServer("127.0.0.1", "song.mp3", "audio/mpeg", path=str(f))
         other.allow = "192.168.1.99"  # only the TV's address may fetch
         self.addCleanup(other.close)
         with self.assertRaises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(other.url, timeout=5)
-        self.assertEqual(e.exception.code, 403)
+        with e.exception:
+            self.assertEqual(e.exception.code, 403)
         short = cast.FileServer("127.0.0.1", "song.mp3", "audio/mpeg", path=str(f), idle=1)
-        time.sleep(2.5)
-        self.assertTrue(short.closed.is_set())  # idle: closed by itself
+        self.addCleanup(short.close)
+        self.assertTrue(short.closed.wait(2.5))  # idle: closed by itself
 
     def test_file_server_configured_port(self):
         f = self.files / "photo.png"
