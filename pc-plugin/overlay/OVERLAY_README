@@ -9,20 +9,33 @@ Retains:
 - deferred desktop and HTTP imports during MCP stdio discovery, including bridge mode
   (omarchy-tv/bin/omarchy-tv, omarchy-tv/lib/omarchy_tv/{bridge_client,mcp_server}.py,
   omarchy-tv/tests/{test_cli_v213,test_mcp_startup}.py)
+- the `--` separator in PC approval clicks and displayed commands, with tests for values starting with a dash;
+- cleanup of HTTP error responses and the simulated provider’s listening socket;
 - the 210-second Grok reply timeout (omarchy-link/lib/omarchy_link/grokbot.py);
 - the ChatGPT Dot relay tests (omarchy-link/tests/test_chatgpt_dot.py; they load examples/chatgpt-dot/bin/grokbot-ask
   from this repository);
 - the PC agent-monitor performance fixes from piermark/omarchytv#198 (omarchy-link/lib/omarchy_link/agents/__init__.py,
   omarchy-link/lib/omarchy_link/agents/t3.py, omarchy-link/lib/omarchy_link/session.py,
-  omarchy-link/tests/test_agents.py).
+  omarchy-link/tests/test_agents.py);
+- the backwards Codex limits scan (omarchy-link/lib/omarchy_link/ai/providers/codex.py, omarchy-link/tests/test_ai.py);
+- offline test isolation and the mock TV test's output pipe fix (omarchy-link/tests/helpers.py,
+  omarchy-link/tests/test_mirror.py, omarchy-tv/tests/test_ui.py);
+- the fix for stray gum output before pairing. MCP replies stay valid JSON even when gum is installed
+  (omarchy-tv/lib/omarchy_tv/ui.py, omarchy-tv/tests/test_cli_smoke.py).
 
 Dropped for 2.23.2 (issue #79): the cast change that served small files over plain HTTP on an encrypted link, and its
 test. 2.23.2 makes plaintext serving opt-in and rewrote that upload path, so the hunk no longer applies and its
 behaviour conflicts with the new policy. The T3 metadata reader and configurable cast port were already upstream.
 
+The mock TV (omarchy-link/mock/mock_tv.py) checks for shutdown every 50 ms on temporary loopback ports.
+
 Apply from a directory that holds omarchy-link/ and omarchy-tv/ (the PC plugin updater does this to its staged copy):
   patch -p2 --fuzz=0 --forward --batch --no-backup-if-mismatch -i pc-plugin.patch
 A hunk that no longer applies is a conflict to resolve, never something to fuzz.
+
+The first test_agents.py diff removes two waits from the resume test. Each request checks the current configuration
+and session without waiting for the activity feed. The second diff adds the existing monitor tests. Regenerating
+the patch can combine these two diffs without changing the result.
 
 Regenerate after a fork change to pc-plugin/ or a new upstream release: extract both release archives into a scratch
 git repository as pc-plugin/omarchy-link and pc-plugin/omarchy-tv, commit them, apply the fork changes, `git add -A`,

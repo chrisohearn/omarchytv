@@ -100,16 +100,12 @@ class Base(unittest.TestCase):
     def setUp(self):
         helpers.reset_pc_state()
         shutil.rmtree(FAKEBIN, ignore_errors=True)
-        shutil.rmtree(helpers.HOME / ".claude", ignore_errors=True)
-        shutil.rmtree(helpers.HOME / ".grok", ignore_errors=True)
-        shutil.rmtree(helpers.HOME / ".codex", ignore_errors=True)
         FAKEBIN.mkdir(parents=True)
         self.old_env = dict(os.environ)
         os.environ["PATH"] = f"{FAKEBIN}:{os.environ['PATH']}"
         os.environ["FAKE_LOG"] = str(LOG)
         os.environ["OLLAMA_HOST"] = "127.0.0.1:9"  # nothing listens: no ollama unless a test sets it
         LOG.unlink(missing_ok=True)
-        clis.clear_cache()
 
     def tearDown(self):
         os.environ.clear()
@@ -131,7 +127,8 @@ class Base(unittest.TestCase):
 
     def server(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         FakeAPI.seen = []
         return f"http://127.0.0.1:{srv.server_address[1]}"

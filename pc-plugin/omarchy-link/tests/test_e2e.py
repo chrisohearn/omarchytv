@@ -24,7 +24,8 @@ class E2E(unittest.TestCase):
         self.target = f"127.0.0.1:{self.tv.port}"
 
     def tearDown(self):
-        self.tv.close()
+        if self.tv is not None:
+            self.tv.close()
 
     def pair(self):
         cli("pair", self.target, "--code", self.tv.code)
@@ -128,7 +129,7 @@ class E2E(unittest.TestCase):
             def log_message(self, *a):
                 pass
         srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         try:
             fake = dict(p.tv, port=srv.server_address[1])
             with self.assertRaises(link.LinkError) as e:
@@ -136,6 +137,7 @@ class E2E(unittest.TestCase):
             self.assertEqual(e.exception.code, "bad_response_sig")
         finally:
             srv.shutdown()
+            srv.server_close()
 
     # ------------------------------------------------------------ features
     def test_remote_and_status(self):
@@ -155,8 +157,8 @@ class E2E(unittest.TestCase):
         self.assertEqual(json.loads(cli("status", "--waybar").stdout)["class"], "unpaired")
         self.pair()
         self.tv.close()
+        self.tv = None
         self.assertEqual(json.loads(cli("status", "--waybar").stdout)["class"], "offline")
-        self.tv = MockTV(self.tvdir, code="123456").start()  # for tearDown
 
     def test_theme_sync(self):
         self.pair()  # pairing pushes the theme once

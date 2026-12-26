@@ -109,7 +109,7 @@ def pending_dir() -> Path:
 
 
 def request_approval(a: dict, text: str, exe: str) -> str:
-    """Show a PC notification; clicking it runs `omarchy-link agents approve <token>`."""
+    """Show a PC notification; clicking it runs `omarchy-link agents approve -- <token>`."""
     tool = shutil.which("omarchy-notification-send") or shutil.which("notify-send")
     if not tool:
         raise AskError("cannot_confirm", "no notification tool to confirm on the PC (or set agentConfirm: false)")
@@ -119,9 +119,9 @@ def request_approval(a: dict, text: str, exe: str) -> str:
     config.write_json_private(p, rec)
     body = f"TV asks {a['agentName']} ({a.get('project') or '?'}): {short(text, 120)}  Click to run."
     if os.path.basename(tool) == "omarchy-notification-send":
-        argv = [tool, "-g", "󰚩", "OmarchyTV → agent", body, "--exec", exe, "agents", "approve", token]
+        argv = [tool, "-g", "󰚩", "OmarchyTV → agent", body, "--exec", exe, "agents", "approve", "--", token]
     else:  # plain notify-send: no click action; approve with the printed command
-        argv = [tool, "-a", "omarchy-link", "OmarchyTV → agent", body + f"  (omarchy-link agents approve {token})"]
+        argv = [tool, "-a", "omarchy-link", "OmarchyTV → agent", body + f"  (omarchy-link agents approve -- {token})"]
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
     return token

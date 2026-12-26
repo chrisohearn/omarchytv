@@ -1,18 +1,129 @@
-"""AI credit providers against a local fake of each provider's documented API."""
+"""AI credit providers against local fixtures and fake APIs."""
+import io
 import json
 import os
 import stat
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import helpers
 from helpers import cli
 from mock_tv import MockTV
 from omarchy_link import ai, config
+from omarchy_link.ai.providers import codex
 
 SEEN = []
+
+
+class CodexLimitsTest(unittest.TestCase):
+    def setUp(self):
+        helpers.reset_pc_state()
+        self.root = helpers.HOME / ".codex/sessions"
+        self.root.mkdir(parents=True)
+
+    def rollout(self, mtime, data):
+        path = self.root / "nested" / f"rollout-{mtime}.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        os.utime(path, (mtime, mtime))
+        return path
+
+    @staticmethod
+    def event(timestamp, limits):
+        return json.dumps({"timestamp": timestamp, "payload": {"type": "token_count", "rate_limits": limits}},
+                          ensure_ascii=False).encode()
+
+    def test_newest_valid_row_before_null_corrupt_and_truncated_records(self):
+        limits = {"primary": {"used_percent": 0}}
+        path = self.rollout(1, b"\r\n".join([
+            self.event("older", {"other": 1}), self.event("newer", limits),
+            self.event("null", None), self.event("empty", {}), self.event("bad", "invalid"),
+            b'{"payload":{"type":"other","rate_limits":{"value":3}}}',
+            b'{"payload":"rate_limits"}', b'["rate_limits"]', b'\xffrate_limits', b'{"rate_limits":',
+        ]))
+        self.assertEqual(codex.latest_limits(self.root), (limits, "newer", path))
+
+    def test_first_row_spans_blocks_without_final_newline(self):
+        limits = {"name": "🌲"}
+        row = b'{"text":"' + b"x" * 140000 + b'",' + self.event("first", limits)[1:]
+        for boundary in (b"rate_limits", "🌲".encode()):
+            with self.subTest(boundary=boundary):
+                # Start the last block inside the marker or the UTF-8 character.
+                suffix = len(row) - row.index(boundary) - 2
+                path = self.rollout(1, row + b" " * (65536 - suffix))
+                self.assertEqual(codex.latest_limits(self.root), (limits, "first", path))
+
+    def test_valid_row_beyond_long_unrelated_tail(self):
+        limits = {"secondary": {"used_percent": 42}}
+        data = self.event("first", limits) + b'\n{"text":"' + b"x" * 512000 + b'"}\n'
+        path = self.rollout(1, data + self.event("last", None) + b"\n")
+        self.assertEqual(codex.latest_limits(self.root), (limits, "first", path))
+
+    def test_collector_skips_unusable_windows_in_same_and_newer_files(self):
+        stamp = "2026-01-01T00:00:00Z"
+        good = self.event(stamp, {"primary": {"used_percent": 37.5, "window_minutes": 300}})
+        self.rollout(1, b"\n".join([good, self.event(stamp, {"primary": {}, "secondary": None}),
+                                    self.event(stamp, {"plan_type": "plus"})]))
+        self.rollout(2, b"\r\n".join(self.event(stamp, {"primary": w}) for w in [
+            {"used_percent": "bad"}, {"used_percent": "NaN"}, {"used_percent": 1, "resets_at": "bad"},
+            {"used_percent": 1, "resets_in_seconds": 1e30}, {"used_percent": None},
+        ]))
+        cfg = {"autoDetect": False, "providers": [{"type": "codex", "sessionsDir": str(self.root)}]}
+        rows = ai.collect(cfg)["ai"]
+        self.assertEqual([(r["name"], r["used"], r["observedAt"]) for r in rows], [("Codex 5h", 37.5, stamp)])
+
+    def test_valid_zero_window_survives_a_malformed_sibling(self):
+        self.rollout(1, self.event("old", {"primary": {"used_percent": 77}}))
+        self.rollout(2, self.event("new", {"primary": {"used_percent": "bad"},
+                                          "secondary": {"used_percent": 0, "window_minutes": 10080}}))
+        rows = codex.fetch({"sessionsDir": str(self.root)}, None)
+        self.assertEqual([(r["name"], r["used"]) for r in rows], [("Codex week", 0)])
+
+    def test_mtime_order_and_thirty_file_limit(self):
+        self.assertEqual(codex.latest_limits(self.root), (None, None, None))
+        oldest = self.rollout(0, self.event("future", {"old": 1}))
+        for n in range(1, 31):
+            self.rollout(n, self.event("null", None) if n % 2 else b"")
+        self.assertEqual(codex.latest_limits(self.root), (None, None, None))
+        self.assertEqual(codex.latest_limits(self.root, 31), ({"old": 1}, "future", oldest))
+        selected = self.rollout(1, self.event("past", {"new": 2}))
+        self.assertEqual(codex.latest_limits(self.root), ({"new": 2}, "past", selected))
+
+    def test_missing_and_unreadable_files_do_not_hide_older_data(self):
+        path = self.rollout(1, self.event("ok", {"value": 1}))
+        (self.root / "rollout-missing.jsonl").symlink_to("gone")
+        (self.root / "rollout-directory.jsonl").mkdir()
+        self.assertEqual(codex.latest_limits(self.root), ({"value": 1}, "ok", path))
+
+    def test_file_shrinks_during_read(self):
+        class ShrinkingFile(io.BytesIO):
+            def read(self, size=-1):
+                self.truncate(0)
+                return super().read(size)
+
+        old = self.rollout(1, b"")
+        self.rollout(2, b"")
+        streams = [ShrinkingFile(b"x" * 90000), io.BytesIO(self.event("ok", {"value": 1}))]
+        with mock.patch.object(Path, "open", side_effect=streams):
+            self.assertEqual(codex.latest_limits(self.root), ({"value": 1}, "ok", old))
+
+    def test_recent_hit_reads_only_one_block(self):
+        reads = []
+
+        class CountReads(io.BytesIO):
+            def read(self, size=-1):
+                reads.append(size)
+                return super().read(size)
+
+        path = self.rollout(1, b"")
+        stream = CountReads(b"x" * 500000 + b"\n" + self.event("last", {"value": 1}))
+        with mock.patch.object(Path, "open", return_value=stream):
+            self.assertEqual(codex.latest_limits(self.root), ({"value": 1}, "last", path))
+        self.assertEqual(reads, [65536])
 
 
 class FakeProviders(BaseHTTPRequestHandler):
@@ -63,12 +174,13 @@ class AiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeProviders)
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
 
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown()
+        cls.srv.server_close()
 
     def setUp(self):
         helpers.reset_pc_state()

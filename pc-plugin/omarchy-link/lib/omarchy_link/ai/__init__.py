@@ -90,7 +90,8 @@ class Context:
         except urllib.error.HTTPError as e:
             detail = ""
             try:
-                detail = json.loads(e.read(65536)).get("error", "")
+                with e:
+                    detail = json.loads(e.read(65536)).get("error", "")
                 detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
             except (ValueError, AttributeError, OSError):
                 pass
