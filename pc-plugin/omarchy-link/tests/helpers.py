@@ -40,6 +40,7 @@ os.environ["PATH"] = os.pathsep.join(
     _hide_clis(d, n) for n, d in enumerate(os.environ.get("PATH", "/usr/bin:/bin").split(os.pathsep)) if d)
 for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY", "GROK_DEPLOYMENT_KEY", "GEMINI_API_KEY",
           "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OLLAMA_HOST",
+          "GROK_BOT_TOKEN", "HERMES_API_KEY", "NOUS_API_KEY",
           "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "T3CODE_HOME"):
     os.environ.pop(k, None)
 os.environ["OLLAMA_HOST"] = "127.0.0.1:9"  # nothing listens there
@@ -91,7 +92,7 @@ def cli(*args, check=True, input_text=None):
 # Everything a test may plant that the AI collectors / widget detection would pick up on their own.
 # Must all be wiped between tests, whatever the order (the TV repo's runner orders modules differently).
 USER_AI_STATE = (".local/state/omarchy-link", ".config/omarchy-link",
-                 ".claude", ".claude.json", ".codex", ".grok", ".gemini", ".ollama",
+                 ".claude", ".claude.json", ".codex", ".grok", ".grok-bot", ".grokbot", ".hermes", ".gemini", ".ollama",
                  ".config/omarchy/plugins", ".config/omarchy/shell.json",
                  ".local/state/omarchy/agents", ".local/state/omarchy/io.github.baranskyi.omacash")
 

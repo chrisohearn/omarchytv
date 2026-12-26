@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 import unittest
 
 import helpers  # noqa: F401  (hermetic env + sys.path)
@@ -26,8 +25,7 @@ class DaemonMode(unittest.TestCase):
         sys.stdin = io.StringIO("")   # what systemd hands a unit without StandardInput: an immediate EOF
         try:
             threading.Thread(target=go, daemon=True).start()
-            time.sleep(0.4)
-            alive = not done.is_set()
+            alive = not done.wait(0.4)
         finally:
             s.stop.set()
             sys.stdin = old

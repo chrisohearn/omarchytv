@@ -53,16 +53,19 @@ class Read(unittest.TestCase):
             def log_message(self, *a):
                 pass
 
-        srv = HTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "omarchy-pulse").mkdir()
             (Path(d) / "omarchy-pulse" / "token").write_text("tok123\n")
-            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d, "PULSE_PORT": str(srv.server_address[1])}):
-                st = pulse_state.read()
-                self.assertEqual(seen, ["/api/state?token=tok123"])
-                self.assertEqual([w["id"] for w in st["widgets"]], ["github"])
-            srv.shutdown()
+            srv = HTTPServer(("127.0.0.1", 0), H)
+            threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+            try:
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d, "PULSE_PORT": str(srv.server_address[1])}):
+                    st = pulse_state.read()
+                    self.assertEqual(seen, ["/api/state?token=tok123"])
+                    self.assertEqual([w["id"] for w in st["widgets"]], ["github"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
             with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d, "PULSE_PORT": "1"}):
                 self.assertIsNone(pulse_state.read(timeout=0.5))   # Pulse not running
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d}):

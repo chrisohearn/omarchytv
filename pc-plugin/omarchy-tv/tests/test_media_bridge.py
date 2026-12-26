@@ -10,22 +10,23 @@ from omarchy_tv import webos
 
 class MediaBridgeTest(unittest.TestCase):
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
         (self.home / "Video").mkdir()
         (self.home / "Video/film.mkv").write_bytes(bytes(range(256)) * 4)
         (self.home / "Video/film.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nCiao\n")
         (self.home / "secret.mp4").write_bytes(b"x")
         self.env = mock.patch.dict(os.environ, {"OMARCHY_MEDIA_DIRS": str(self.home / "Video")})
         self.env.start()
+        self.addCleanup(self.env.stop)
         self.tok = mock.patch.object(webos, "bridge_token", return_value="ABCD1234")
         self.tok.start()
+        self.addCleanup(self.tok.stop)
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), webos.WebOSHandler)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-
-    def tearDown(self):
-        self.srv.shutdown()
-        self.tok.stop()
-        self.env.stop()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
 
     def get(self, path, hdr=None):
         req = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_port}{path}", headers=hdr or {})
@@ -33,7 +34,8 @@ class MediaBridgeTest(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, dict(r.headers), r.read()
         except urllib.error.HTTPError as e:
-            return e.code, dict(e.headers), e.read()
+            with e:
+                return e.code, dict(e.headers), e.read()
 
     def test_list_needs_the_code_and_signs_every_file(self):
         self.assertEqual(self.get("/v1/media/list?path=Video")[0], 401)

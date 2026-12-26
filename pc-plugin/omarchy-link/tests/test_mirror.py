@@ -10,7 +10,7 @@ from pathlib import Path
 import helpers
 from helpers import cli
 from mock_tv import MockTV
-from omarchy_link import ai, clis, config, widgets
+from omarchy_link import ai, config, widgets
 from omarchy_link.ai.providers import mirror
 
 PLUGINS = helpers.HOME / ".config/omarchy/plugins"
@@ -59,12 +59,11 @@ def stub(name, body):
 class Mirror(unittest.TestCase):
     def setUp(self):
         helpers.reset_pc_state()
-        for d in (PLUGINS, STATE, BIN, helpers.HOME / ".config/omarchy/shell.json"):
-            shutil.rmtree(d, ignore_errors=True) if d.is_dir() else d.unlink(missing_ok=True)
+        shutil.rmtree(STATE, ignore_errors=True)
+        shutil.rmtree(BIN, ignore_errors=True)
         ARGV_LOG.unlink(missing_ok=True)
         self.old_path = os.environ["PATH"]
         os.environ["PATH"] = f"{BIN}:{self.old_path}"
-        clis.clear_cache()
 
     def tearDown(self):
         os.environ["PATH"] = self.old_path
