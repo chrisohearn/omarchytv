@@ -87,6 +87,8 @@ class MockTV:
         handler = type("H", (Handler,), {"tv": self})
         self.httpd = ThreadingHTTPServer((host, port), handler)
         self.httpd.daemon_threads = True
+        # Avoid a half-second shutdown wait for each test using a temporary loopback port.
+        self._serve_options = {"poll_interval": 0.05} if host == "127.0.0.1" and port == 0 else {}
         self.host, self.port = self.httpd.server_address[:2]
         self.responder = None
 
@@ -124,7 +126,7 @@ class MockTV:
 
     # -------------------------------------------------------- lifecycle
     def start(self, mdns_responder: bool = False, mdns_bind=("0.0.0.0", 5353), multicast=True) -> "MockTV":
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self.httpd.serve_forever, kwargs=self._serve_options, daemon=True).start()
         if mdns_responder:
             self.responder = mdns.Responder(
                 self.name, self.port,

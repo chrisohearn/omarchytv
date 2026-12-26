@@ -17,6 +17,8 @@ Dropped for 2.23.2 (issue #79): the cast change that served small files over pla
 test. 2.23.2 makes plaintext serving opt-in and rewrote that upload path, so the hunk no longer applies and its
 behaviour conflicts with the new policy. The T3 metadata reader and configurable cast port were already upstream.
 
+The mock TV (omarchy-link/mock/mock_tv.py) checks for shutdown every 50 ms on temporary loopback ports.
+
 Apply from a directory that holds omarchy-link/ and omarchy-tv/ (the PC plugin updater does this to its staged copy):
   patch -p2 --fuzz=0 --forward --batch --no-backup-if-mismatch -i pc-plugin.patch
 A hunk that no longer applies is a conflict to resolve, never something to fuzz.
