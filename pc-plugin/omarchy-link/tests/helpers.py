@@ -17,7 +17,8 @@ os.environ.pop("OMARCHY_LINK_MDNS", None)
 # Hermetic: the real AI CLIs (and cast/recorder/clipboard tools) installed on this machine (claude, codex, ...) must never run in tests.
 # Running one in the fake HOME makes it write ~/.claude.json, which then reads as "signed in" for
 # every later test. Tests that want a CLI put a stub on PATH themselves.
-AI_CLIS = ("claude", "codex", "gemini", "grok", "ollama", "omarchy-agent-usage-update", "claudebar", "ai-usagebar",
+AI_CLIS = ("claude", "codex", "gemini", "grok", "grok-bot", "hermes", "ollama", "omarchy-shell",
+           "omarchy-agent-usage-update", "claudebar", "ai-usagebar",
            "catt", "wf-recorder", "gpu-screen-recorder", "wl-paste", "xclip", "pbpaste", "notify-send",
            "omarchy-notification-send", "osascript")
 

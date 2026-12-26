@@ -24,23 +24,61 @@ def _window_name(minutes) -> str:
     return f"Codex {round(m / 60)}h"
 
 
+def _limit_lines(stream):
+    """Read newest first, keeping only one block and any unfinished row."""
+    pos = stream.seek(0, os.SEEK_END)
+    parts = []
+    while pos:
+        size = min(pos, 64 * 1024)
+        pos -= size
+        stream.seek(pos)
+        block = stream.read(size)
+        if len(block) != size:
+            return  # Truncated during the scan. Don't splice unrelated fragments.
+        rows = block.split(b"\n")
+        # Only the first row can extend into the preceding block. Join it once,
+        # before decoding, even if a UTF-8 character straddles the boundary.
+        for row in reversed(rows[1:] if pos else rows):
+            if parts:
+                parts.append(row)
+                row = b"".join(reversed(parts))
+                parts.clear()
+            if b"rate_limits" in row:
+                yield from reversed(row.decode(errors="replace").splitlines())
+        if pos:
+            parts.append(rows[0])
+
+
+def _limits_from_file(path: Path):
+    with path.open("rb") as stream:
+        for line in _limit_lines(stream):
+            try:
+                event = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            payload = event.get("payload") if isinstance(event, dict) else None
+            if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                continue
+            limits = payload.get("rate_limits")
+            if isinstance(limits, dict) and limits:
+                return limits, event.get("timestamp"), path
+
+
 def latest_limits(root: Path, max_files: int = 30):
-    files = sorted(root.glob("**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_files]
-    for f in files:
+    files = []
+    for f in root.glob("**/rollout-*.jsonl"):
         try:
-            lines = f.read_text(errors="replace").splitlines()
+            files.append((f.stat().st_mtime, f))
         except OSError:
             continue
-        for line in reversed(lines):
-            if "rate_limits" not in line:
-                continue
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                continue
-            p = ev.get("payload") or {}
-            if p.get("type") == "token_count" and p.get("rate_limits"):
-                return p["rate_limits"], ev.get("timestamp"), f
+    files.sort(key=lambda item: item[0], reverse=True)
+    for _, f in files[:max_files]:
+        try:
+            match = _limits_from_file(f)
+        except OSError:
+            continue
+        if match:
+            return match
     return None, None, None
 
 

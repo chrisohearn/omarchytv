@@ -99,6 +99,85 @@ index 9dced3d7e98faf996fbe46781c2c06b78a1de6ce..cc48b501011adfadfe25d45746fc39a9
                    AND t.archived_at IS NULL AND t.deleted_at IS NULL
                  ORDER BY CASE r.status WHEN 'waiting' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,
                           r.requested_at DESC
+diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py b/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py
+index cd05bd0140fc94e0941e488b2732f3875c7d716f..95f9167682dcf79e1e01505e319481404a796ee3 100644
+--- a/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py
++++ b/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py
+@@ -24,23 +24,61 @@ def _window_name(minutes) -> str:
+     return f"Codex {round(m / 60)}h"
+
+
++def _limit_lines(stream):
++    """Read newest first, keeping only one block and any unfinished row."""
++    pos = stream.seek(0, os.SEEK_END)
++    parts = []
++    while pos:
++        size = min(pos, 64 * 1024)
++        pos -= size
++        stream.seek(pos)
++        block = stream.read(size)
++        if len(block) != size:
++            return  # Truncated during the scan. Don't splice unrelated fragments.
++        rows = block.split(b"\n")
++        # Only the first row can extend into the preceding block. Join it once,
++        # before decoding, even if a UTF-8 character straddles the boundary.
++        for row in reversed(rows[1:] if pos else rows):
++            if parts:
++                parts.append(row)
++                row = b"".join(reversed(parts))
++                parts.clear()
++            if b"rate_limits" in row:
++                yield from reversed(row.decode(errors="replace").splitlines())
++        if pos:
++            parts.append(rows[0])
++
++
++def _limits_from_file(path: Path):
++    with path.open("rb") as stream:
++        for line in _limit_lines(stream):
++            try:
++                event = json.loads(line)
++            except (ValueError, RecursionError):
++                continue
++            payload = event.get("payload") if isinstance(event, dict) else None
++            if not isinstance(payload, dict) or payload.get("type") != "token_count":
++                continue
++            limits = payload.get("rate_limits")
++            if isinstance(limits, dict) and limits:
++                return limits, event.get("timestamp"), path
++
++
+ def latest_limits(root: Path, max_files: int = 30):
+-    files = sorted(root.glob("**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_files]
+-    for f in files:
++    files = []
++    for f in root.glob("**/rollout-*.jsonl"):
+         try:
+-            lines = f.read_text(errors="replace").splitlines()
++            files.append((f.stat().st_mtime, f))
+         except OSError:
+             continue
+-        for line in reversed(lines):
+-            if "rate_limits" not in line:
+-                continue
+-            try:
+-                ev = json.loads(line)
+-            except ValueError:
+-                continue
+-            p = ev.get("payload") or {}
+-            if p.get("type") == "token_count" and p.get("rate_limits"):
+-                return p["rate_limits"], ev.get("timestamp"), f
++    files.sort(key=lambda item: item[0], reverse=True)
++    for _, f in files[:max_files]:
++        try:
++            match = _limits_from_file(f)
++        except OSError:
++            continue
++        if match:
++            return match
+     return None, None, None
+
+
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py b/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
 index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd0166005d10 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
@@ -142,6 +221,20 @@ index 21f3d985b99ace20ddfa9a6206cf5ac00b6d272f..3cdedeafc00ca8354a8c1b199d687287
              pub = agents.public(snap)
              sig = json.dumps([{k: v for k, v in a.items() if k != "elapsed"} for a in pub["agents"]] + [on],
                               sort_keys=True)
+diff --git a/pc-plugin/omarchy-link/tests/helpers.py b/pc-plugin/omarchy-link/tests/helpers.py
+index 1f56596943909847acea4654bc117aabf2370a03..36e001066b60c99f1d6366476eb2720e49365522 100644
+--- a/pc-plugin/omarchy-link/tests/helpers.py
++++ b/pc-plugin/omarchy-link/tests/helpers.py
+@@ -17,7 +17,8 @@ os.environ.pop("OMARCHY_LINK_MDNS", None)
+ # Hermetic: the real AI CLIs (and cast/recorder/clipboard tools) installed on this machine (claude, codex, ...) must never run in tests.
+ # Running one in the fake HOME makes it write ~/.claude.json, which then reads as "signed in" for
+ # every later test. Tests that want a CLI put a stub on PATH themselves.
+-AI_CLIS = ("claude", "codex", "gemini", "grok", "ollama", "omarchy-agent-usage-update", "claudebar", "ai-usagebar",
++AI_CLIS = ("claude", "codex", "gemini", "grok", "grok-bot", "hermes", "ollama", "omarchy-shell",
++           "omarchy-agent-usage-update", "claudebar", "ai-usagebar",
+            "catt", "wf-recorder", "gpu-screen-recorder", "wl-paste", "xclip", "pbpaste", "notify-send",
+            "omarchy-notification-send", "osascript")
+
 diff --git a/pc-plugin/omarchy-link/tests/test_agents.py b/pc-plugin/omarchy-link/tests/test_agents.py
 index 52167d2d2ac42bfc5f36becad07678dc3f044246..01d4ade624529c11d30230299e611648f48c6a96 100644
 --- a/pc-plugin/omarchy-link/tests/test_agents.py
@@ -256,6 +349,123 @@ index 52167d2d2ac42bfc5f36becad07678dc3f044246..01d4ade624529c11d30230299e611648
  class Monitor(Base):
      def test_t3_active_metadata_is_readonly_private_and_clears_finished_threads(self):
          with tempfile.TemporaryDirectory(dir=helpers.TMP) as root:
+diff --git a/pc-plugin/omarchy-link/tests/test_ai.py b/pc-plugin/omarchy-link/tests/test_ai.py
+index a27a826dd76f1809b3e997153dd78a83974cdf66..f78542a3119354e3a25161c2a8ffbdcc09fcf8ff 100644
+--- a/pc-plugin/omarchy-link/tests/test_ai.py
++++ b/pc-plugin/omarchy-link/tests/test_ai.py
+@@ -1,20 +1,111 @@
+-"""AI credit providers against a local fake of each provider's documented API."""
++"""AI credit providers against local fixtures and fake APIs."""
++import io
+ import json
+ import os
+ import stat
+ import threading
+ import unittest
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++from unittest import mock
+ from urllib.parse import parse_qs, urlparse
+
+ import helpers
+ from helpers import cli
+ from mock_tv import MockTV
+ from omarchy_link import ai, config
++from omarchy_link.ai.providers import codex
+
+ SEEN = []
+
+
++class CodexLimitsTest(unittest.TestCase):
++    def setUp(self):
++        helpers.reset_pc_state()
++        self.root = helpers.HOME / ".codex/sessions"
++        self.root.mkdir(parents=True)
++
++    def rollout(self, mtime, data):
++        path = self.root / "nested" / f"rollout-{mtime}.jsonl"
++        path.parent.mkdir(exist_ok=True)
++        path.write_bytes(data)
++        os.utime(path, (mtime, mtime))
++        return path
++
++    @staticmethod
++    def event(timestamp, limits):
++        return json.dumps({"timestamp": timestamp, "payload": {"type": "token_count", "rate_limits": limits}},
++                          ensure_ascii=False).encode()
++
++    def test_newest_valid_row_before_null_corrupt_and_truncated_records(self):
++        limits = {"primary": {"used_percent": 0}}
++        path = self.rollout(1, b"\r\n".join([
++            self.event("older", {"other": 1}), self.event("newer", limits),
++            self.event("null", None), self.event("empty", {}), self.event("bad", "invalid"),
++            b'{"payload":{"type":"other","rate_limits":{"value":3}}}',
++            b'{"payload":"rate_limits"}', b'["rate_limits"]', b'\xffrate_limits', b'{"rate_limits":',
++        ]))
++        self.assertEqual(codex.latest_limits(self.root), (limits, "newer", path))
++
++    def test_first_row_spans_blocks_without_final_newline(self):
++        limits = {"name": "🌲"}
++        row = b'{"text":"' + b"x" * 140000 + b'",' + self.event("first", limits)[1:]
++        for boundary in (b"rate_limits", "🌲".encode()):
++            with self.subTest(boundary=boundary):
++                # Start the last block inside the marker or the UTF-8 character.
++                suffix = len(row) - row.index(boundary) - 2
++                path = self.rollout(1, row + b" " * (65536 - suffix))
++                self.assertEqual(codex.latest_limits(self.root), (limits, "first", path))
++
++    def test_valid_row_beyond_long_unrelated_tail(self):
++        limits = {"secondary": {"used_percent": 42}}
++        data = self.event("first", limits) + b'\n{"text":"' + b"x" * 512000 + b'"}\n'
++        path = self.rollout(1, data + self.event("last", None) + b"\n")
++        self.assertEqual(codex.latest_limits(self.root), (limits, "first", path))
++
++    def test_mtime_order_and_thirty_file_limit(self):
++        self.assertEqual(codex.latest_limits(self.root), (None, None, None))
++        oldest = self.rollout(0, self.event("future", {"old": 1}))
++        for n in range(1, 31):
++            self.rollout(n, self.event("null", None) if n % 2 else b"")
++        self.assertEqual(codex.latest_limits(self.root), (None, None, None))
++        self.assertEqual(codex.latest_limits(self.root, 31), ({"old": 1}, "future", oldest))
++        selected = self.rollout(1, self.event("past", {"new": 2}))
++        self.assertEqual(codex.latest_limits(self.root), ({"new": 2}, "past", selected))
++
++    def test_missing_and_unreadable_files_do_not_hide_older_data(self):
++        path = self.rollout(1, self.event("ok", {"value": 1}))
++        (self.root / "rollout-missing.jsonl").symlink_to("gone")
++        (self.root / "rollout-directory.jsonl").mkdir()
++        self.assertEqual(codex.latest_limits(self.root), ({"value": 1}, "ok", path))
++
++    def test_file_shrinks_during_read(self):
++        class ShrinkingFile(io.BytesIO):
++            def read(self, size=-1):
++                self.truncate(0)
++                return super().read(size)
++
++        old = self.rollout(1, b"")
++        self.rollout(2, b"")
++        streams = [ShrinkingFile(b"x" * 90000), io.BytesIO(self.event("ok", {"value": 1}))]
++        with mock.patch.object(Path, "open", side_effect=streams):
++            self.assertEqual(codex.latest_limits(self.root), ({"value": 1}, "ok", old))
++
++    def test_recent_hit_reads_only_one_block(self):
++        reads = []
++
++        class CountReads(io.BytesIO):
++            def read(self, size=-1):
++                reads.append(size)
++                return super().read(size)
++
++        path = self.rollout(1, b"")
++        stream = CountReads(b"x" * 500000 + b"\n" + self.event("last", {"value": 1}))
++        with mock.patch.object(Path, "open", return_value=stream):
++            self.assertEqual(codex.latest_limits(self.root), ({"value": 1}, "last", path))
++        self.assertEqual(reads, [65536])
++
++
+ class FakeProviders(BaseHTTPRequestHandler):
+     def log_message(self, *a):
+         pass
 diff --git a/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py b/pc-plugin/omarchy-link/tests/test_chatgpt_dot.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7179d5f55f0bc022a4f848c90536d0c2b1fec8a0
@@ -647,3 +857,25 @@ index 0000000000000000000000000000000000000000..7179d5f55f0bc022a4f848c90536d0c2
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/pc-plugin/omarchy-link/tests/test_mirror.py b/pc-plugin/omarchy-link/tests/test_mirror.py
+index e036e136d58bb04f5ef21bd6e2f4ec88ed5cc4b4..737fa9e4be71f1a376f0dddfd20de7680040f741 100644
+--- a/pc-plugin/omarchy-link/tests/test_mirror.py
++++ b/pc-plugin/omarchy-link/tests/test_mirror.py
+@@ -221,7 +221,8 @@ class Mirror(unittest.TestCase):
+         tv = MockTV(tvdir, code="123456").start()
+         self.addCleanup(tv.close)
+         cli("pair", f"127.0.0.1:{tv.port}", "--code", tv.code)
+-        sess = subprocess.Popen([helpers.CLI, "session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
++        # The mock TV observes the updates. An unread stdout pipe can block the session mid-push.
++        sess = subprocess.Popen([helpers.CLI, "session"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, text=True)
+         conf = lambda: json.loads((tvdir / "files/omarchytv.json").read_text())
+         def wait(pred):
+@@ -252,7 +253,6 @@ class Mirror(unittest.TestCase):
+         finally:
+             sess.stdin.close()
+             sess.wait(5)
+-            sess.stdout.close()
+
+     # ---------------------------------------------------------- other widgets
+     def test_claudebar_and_ai_usagebar(self):
