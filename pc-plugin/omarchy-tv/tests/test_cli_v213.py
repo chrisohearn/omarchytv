@@ -1,5 +1,6 @@
 """2.13.0-beta CLI checks: snippets and iptv (no TV needed; the link client is faked)."""
 import contextlib, importlib.machinery, importlib.util, io, os, unittest
+from unittest import mock
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "bin", "omarchy-tv")
 loader = importlib.machinery.SourceFileLoader("omarchy_tv_cli", BIN)
@@ -26,6 +27,21 @@ class TestCliV213(unittest.TestCase):
 
     def use(self, state):
         fc = FakeClient(state); cli.client = lambda: fc; return fc
+
+    def test_desktop_commands_still_reach_their_handlers(self):
+        tv = self.use({})
+        with mock.patch("omarchy_tv.themes.list_tv", return_value={}) as themes:
+            self.assertEqual(cli.cmd_themes(["list"]), 0)
+            themes.assert_called_once_with(tv)
+        with mock.patch("omarchy_tv.banners.list_tv", return_value={}) as banners:
+            self.assertEqual(cli.cmd_icons(["list"]), 0)
+            banners.assert_called_once_with(tv)
+        with mock.patch("omarchy_tv.webos.serve", return_value=0) as serve:
+            self.assertEqual(cli.cmd_webos_serve(["--bind", "127.0.0.1", "--once"]), 0)
+            serve.assert_called_once_with(bind="127.0.0.1", port=8765, once=True)
+        with mock.patch("omarchy_tv.update.update", return_value=0) as update:
+            self.assertEqual(cli.main(["omarchy-tv", "update", "sample.apk", "--dry-run"]), 0)
+            update.assert_called_once_with("sample.apk", None, dry_run=True, yes=False)
 
     def test_snippets_lists_chapters(self):
         buf = io.StringIO()
