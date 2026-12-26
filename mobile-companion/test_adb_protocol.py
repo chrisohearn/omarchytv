@@ -7,14 +7,17 @@ End-to-end integration test suite for OmarchyTV Mobile (com.omarchytv.mobile v2.
 4. Built-in WebOsBridgeServer (:18765) serving /v1/status, /v1/themes, /tv (Universal HTML5/Canvas TV),
    real .ipk Debian ar + appinfo.json validator, and Samsung Tizen :8001 /api/v2/ SmartView launcher!
 """
+import glob
 import hashlib
 import hmac
 import http.server
+import io
 import json
 import os
 import socket
 import struct
 import subprocess
+import tarfile
 import tempfile
 import threading
 import urllib.request
@@ -290,7 +293,44 @@ class MockOmarchyHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(resp)
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The app classes the harness uses. They need only the JDK and org.json, not the Android SDK.
+CORE_CLASSES = (
+    "AdbTcpClient", "DebloatProfiles", "GitLabReleaseClient",
+    "OmarchyLinkClient", "ThemeCatalog", "WebOsBridgeServer",
+)
+
+
+def find_json_jar():
+    """org.json is part of Android but not of the JDK: use $JSON_JAR or the Gradle cache."""
+    jar = os.environ.get("JSON_JAR")
+    if not jar:
+        gradle_home = os.environ.get("GRADLE_USER_HOME") or os.path.expanduser("~/.gradle")
+        found = glob.glob(os.path.join(
+            glob.escape(gradle_home), "caches/modules-2/files-2.1/org.json/json/20231013/*/json-20231013.jar"))
+        jar = found[0] if found else ""
+    if not os.path.isfile(jar):
+        raise SystemExit("org.json jar not found: set JSON_JAR to json-20231013.jar")
+    return os.path.abspath(jar)
+
+
+def write_fixture_ipk(path):
+    """A minimal stand-in .ipk (Debian ar holding appinfo.json). Release packages are not in Git."""
+    appinfo = json.dumps({"id": "com.omarchytv.home", "version": "2.11.0"}).encode()
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.USTAR_FORMAT) as tar:
+        info = tarfile.TarInfo("./usr/palm/applications/com.omarchytv.home/appinfo.json")
+        info.size = len(appinfo)
+        tar.addfile(info, io.BytesIO(appinfo))
+    with open(path, "wb") as f:
+        f.write(b"!<arch>\n")
+        for name, payload in (("debian-binary", b"2.0\n"), ("data.tar.gz", data.getvalue())):
+            f.write(f"{name:<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(payload):<10}`\n".encode())
+            f.write(payload + b"\n" * (len(payload) % 2))
+
+
 def main():
+    json_jar = find_json_jar()
     adb_srv = MockAdbdServer(15555)
     http_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 18999), MockOmarchyHandler)
     threading.Thread(target=http_srv.serve_forever, daemon=True).start()
@@ -361,7 +401,7 @@ public class MobileIntegrationTest {
         assert pr.ok && pr.tvName.contains("Sony Bravia");
 
         List<ThemeCatalog.ThemeEntry> themes;
-        try (FileInputStream fis = new FileInputStream("app/src/main/assets/omarchy_themes.json")) {
+        try (FileInputStream fis = new FileInputStream(args[1])) {
             themes = ThemeCatalog.loadFromStream(fis);
         }
         assert themes.size() >= 23;
@@ -373,14 +413,14 @@ public class MobileIntegrationTest {
         System.out.println("[PASS] OmarchyLinkClient HMAC-SHA256 ping, theme switch, remote key, prompt, wallpaper & banner passed");
 
         // 5. Test WebOsBridgeServer (:18765) for LG webOS + Samsung Tizen / Universal WebTV + .ipk validator
-        File realIpk = new File("../webos/releases/omarchytv-webos-2.11.0-testing.ipk");
-        WebOsBridgeServer.IpkMetadata meta = WebOsBridgeServer.inspectIpkPackage(realIpk);
+        File ipk = new File(tmpDir, "fixture.ipk");
+        WebOsBridgeServer.IpkMetadata meta = WebOsBridgeServer.inspectIpkPackage(ipk);
         assert meta.valid : "IPK validation failed: " + meta.error;
         assert "com.omarchytv.home".equals(meta.appId);
         assert "2.11.0".equals(meta.version);
 
         try (WebOsBridgeServer bridge = new WebOsBridgeServer(themes)) {
-            bridge.setServedIpkFile(realIpk);
+            bridge.setServedIpkFile(ipk);
             bridge.setActiveTheme("catppuccin", themes.get(1).rawColors);
             bridge.queueRemoteKey("right");
             int port = bridge.start(18765);
@@ -407,27 +447,35 @@ public class MobileIntegrationTest {
 }
 """)
             java_home = os.environ.get("JAVA_HOME", "/usr/lib/jvm/default")
-            android_jar = os.path.join(os.environ.get("ANDROID_HOME", ""), "platforms/android-34/android.jar")
-            classes_dir = "build/classes"
+            sources = os.path.join(HERE, "app/src/main/java/com/omarchytv/mobile")
+            write_fixture_ipk(os.path.join(tmpdir, "fixture.ipk"))
             subprocess.check_call([
                 f"{java_home}/bin/javac",
-                "-cp", f"{classes_dir}:{android_jar}",
+                "--release", "11",
+                "-encoding", "UTF-8",
+                "-cp", json_jar,
                 "-d", tmpdir,
+                *[os.path.join(sources, f"{name}.java") for name in CORE_CLASSES],
                 harness_java
             ])
-            subprocess.check_call([
+            run = subprocess.run([
                 f"{java_home}/bin/java",
                 "-ea",
-                "-cp", f"{tmpdir}:{classes_dir}:$HOME/.gradle/caches/modules-2/files-2.1/org.json/json/20231013/e22e0c040fe16f04ffdb85d851d77b07fc05ea52/json-20231013.jar:{android_jar}",
+                "-cp", os.pathsep.join([tmpdir, json_jar]),
                 "MobileIntegrationTest",
-                tmpdir
-            ])
+                tmpdir,
+                os.path.join(HERE, "app/src/main/assets/omarchy_themes.json")
+            ], stdout=subprocess.PIPE, text=True, timeout=120)
+            print(run.stdout, end="", flush=True)
+            run.check_returncode()
+            passed = run.stdout.count("[PASS]")
+            assert passed == 5, f"Expected 5 scenarios, {passed} ran"
 
         assert "/data/local/tmp/omarchytv.apk" in adb_srv.pushed_files
         pushed_sha = hashlib.sha256(adb_srv.pushed_files["/data/local/tmp/omarchytv.apk"]).hexdigest()
         assert pushed_sha == MockHttpState.apk_sha256, f"Pushed APK SHA mismatch: {pushed_sha}"
         assert len(MockHttpState.tizen_launches) == 1
-        print("[ALL INTEGRATION TESTS PASSED PERFECTLY]")
+        print(f"[ALL INTEGRATION TESTS PASSED] {passed}/5 scenarios")
     finally:
         adb_srv.stop()
         http_srv.shutdown()
