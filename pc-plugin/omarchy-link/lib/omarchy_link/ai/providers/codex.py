@@ -8,6 +8,7 @@ and a window whose reset time has passed is reported as 0 %."""
 
 import datetime as dt
 import json
+import math
 import os
 from pathlib import Path
 
@@ -61,10 +62,10 @@ def _limits_from_file(path: Path):
                 continue
             limits = payload.get("rate_limits")
             if isinstance(limits, dict) and limits:
-                return limits, event.get("timestamp"), path
+                yield limits, event.get("timestamp"), path
 
 
-def latest_limits(root: Path, max_files: int = 30):
+def _recent_limits(root: Path, max_files: int = 30):
     files = []
     for f in root.glob("**/rollout-*.jsonl"):
         try:
@@ -74,12 +75,14 @@ def latest_limits(root: Path, max_files: int = 30):
     files.sort(key=lambda item: item[0], reverse=True)
     for _, f in files[:max_files]:
         try:
-            match = _limits_from_file(f)
+            yield from _limits_from_file(f)
         except OSError:
             continue
-        if match:
-            return match
-    return None, None, None
+
+
+def latest_limits(root: Path, max_files: int = 30):
+    """Return the newest raw limits, timestamp and source path."""
+    return next(_recent_limits(root, max_files), (None, None, None))
 
 
 def fetch(cfg, ctx):
@@ -87,29 +90,44 @@ def fetch(cfg, ctx):
                                    os.path.join(os.environ.get("CODEX_HOME", "~/.codex"), "sessions")))
     if not root.is_dir():
         raise ProviderError("codex: no session logs (run codex once)")
-    limits, ts, f = latest_limits(root)
-    if not limits:
-        raise ProviderError("codex: no rate-limit data in the logs yet")
+    # Some token counts contain only plan metadata or empty windows. Keep
+    # scanning until we can display at least one percentage from a single event.
+    for limits, ts, f in _recent_limits(root):
+        rows = _entries(limits, ts, f)
+        if rows:
+            return rows
+    raise ProviderError("codex: no rate-limit data in the logs yet")
+
+
+def _entries(limits, ts, f):
     try:
         at = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=dt.timezone.utc)
     except ValueError:
-        at = dt.datetime.fromtimestamp(f.stat().st_mtime, dt.timezone.utc)
+        try:
+            at = dt.datetime.fromtimestamp(f.stat().st_mtime, dt.timezone.utc)
+        except OSError:
+            return []
     now = utcnow()
     out = []
     for key in ("primary", "secondary"):
         w = limits.get(key)
         if not isinstance(w, dict):
             continue
-        reset = None
-        if w.get("resets_at"):
-            reset = dt.datetime.fromtimestamp(float(w["resets_at"]), dt.timezone.utc)
-        elif w.get("resets_in_seconds") is not None:
-            reset = at + dt.timedelta(seconds=float(w["resets_in_seconds"]))
-        used = float(w.get("used_percent") or 0)
-        if reset and reset <= now:
-            used, reset = 0.0, None
-        out.append(entry(_window_name(w.get("window_minutes")), used, 100, "%", iso(reset),
-                         source="codex logs", observedAt=iso(at)))
-    if not out:
-        raise ProviderError("codex: unexpected rate_limits format")
+        try:
+            used = float(w.get("used_percent"))
+            if not math.isfinite(used):
+                continue
+            reset = None
+            if w.get("resets_at"):
+                reset = dt.datetime.fromtimestamp(float(w["resets_at"]), dt.timezone.utc)
+            elif w.get("resets_in_seconds") is not None:
+                reset = at + dt.timedelta(seconds=float(w["resets_in_seconds"]))
+            if reset and reset <= now:
+                used, reset = 0.0, None
+            out.append(entry(_window_name(w.get("window_minutes")), used, 100, "%", iso(reset),
+                             source="codex logs", observedAt=iso(at)))
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
     return out

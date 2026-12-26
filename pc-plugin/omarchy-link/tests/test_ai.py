@@ -63,6 +63,26 @@ class CodexLimitsTest(unittest.TestCase):
         path = self.rollout(1, data + self.event("last", None) + b"\n")
         self.assertEqual(codex.latest_limits(self.root), (limits, "first", path))
 
+    def test_collector_skips_unusable_windows_in_same_and_newer_files(self):
+        stamp = "2026-01-01T00:00:00Z"
+        good = self.event(stamp, {"primary": {"used_percent": 37.5, "window_minutes": 300}})
+        self.rollout(1, b"\n".join([good, self.event(stamp, {"primary": {}, "secondary": None}),
+                                    self.event(stamp, {"plan_type": "plus"})]))
+        self.rollout(2, b"\r\n".join(self.event(stamp, {"primary": w}) for w in [
+            {"used_percent": "bad"}, {"used_percent": "NaN"}, {"used_percent": 1, "resets_at": "bad"},
+            {"used_percent": 1, "resets_in_seconds": 1e30}, {"used_percent": None},
+        ]))
+        cfg = {"autoDetect": False, "providers": [{"type": "codex", "sessionsDir": str(self.root)}]}
+        rows = ai.collect(cfg)["ai"]
+        self.assertEqual([(r["name"], r["used"], r["observedAt"]) for r in rows], [("Codex 5h", 37.5, stamp)])
+
+    def test_valid_zero_window_survives_a_malformed_sibling(self):
+        self.rollout(1, self.event("old", {"primary": {"used_percent": 77}}))
+        self.rollout(2, self.event("new", {"primary": {"used_percent": "bad"},
+                                          "secondary": {"used_percent": 0, "window_minutes": 10080}}))
+        rows = codex.fetch({"sessionsDir": str(self.root)}, None)
+        self.assertEqual([(r["name"], r["used"]) for r in rows], [("Codex week", 0)])
+
     def test_mtime_order_and_thirty_file_limit(self):
         self.assertEqual(codex.latest_limits(self.root), (None, None, None))
         oldest = self.rollout(0, self.event("future", {"old": 1}))

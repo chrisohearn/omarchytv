@@ -152,13 +152,24 @@ index 3660b89e0ec271503cd827ad32744beeb376d6ca..b9e04e9ecbabe7ed31b53f4c4106fd26
              except (ValueError, AttributeError, OSError):
                  pass
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py b/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py
-index cd05bd0140fc94e0941e488b2732f3875c7d716f..95f9167682dcf79e1e01505e319481404a796ee3 100644
+index cd05bd0140fc94e0941e488b2732f3875c7d716f..1a3c07486fe1729e1c13823e6066875b1199f0f2 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py
 +++ b/pc-plugin/omarchy-link/lib/omarchy_link/ai/providers/codex.py
-@@ -24,23 +24,61 @@ def _window_name(minutes) -> str:
+@@ -8,6 +8,7 @@ and a window whose reset time has passed is reported as 0 %."""
+
+ import datetime as dt
+ import json
++import math
+ import os
+ from pathlib import Path
+
+@@ -24,24 +25,64 @@ def _window_name(minutes) -> str:
      return f"Codex {round(m / 60)}h"
 
 
+-def latest_limits(root: Path, max_files: int = 30):
+-    files = sorted(root.glob("**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_files]
+-    for f in files:
 +def _limit_lines(stream):
 +    """Read newest first, keeping only one block and any unfinished row."""
 +    pos = stream.seek(0, os.SEEK_END)
@@ -196,12 +207,10 @@ index cd05bd0140fc94e0941e488b2732f3875c7d716f..95f9167682dcf79e1e01505e31948140
 +                continue
 +            limits = payload.get("rate_limits")
 +            if isinstance(limits, dict) and limits:
-+                return limits, event.get("timestamp"), path
++                yield limits, event.get("timestamp"), path
 +
 +
- def latest_limits(root: Path, max_files: int = 30):
--    files = sorted(root.glob("**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_files]
--    for f in files:
++def _recent_limits(root: Path, max_files: int = 30):
 +    files = []
 +    for f in root.glob("**/rollout-*.jsonl"):
          try:
@@ -219,17 +228,82 @@ index cd05bd0140fc94e0941e488b2732f3875c7d716f..95f9167682dcf79e1e01505e31948140
 -            p = ev.get("payload") or {}
 -            if p.get("type") == "token_count" and p.get("rate_limits"):
 -                return p["rate_limits"], ev.get("timestamp"), f
+-    return None, None, None
 +    files.sort(key=lambda item: item[0], reverse=True)
 +    for _, f in files[:max_files]:
 +        try:
-+            match = _limits_from_file(f)
++            yield from _limits_from_file(f)
 +        except OSError:
 +            continue
-+        if match:
-+            return match
-     return None, None, None
++
++
++def latest_limits(root: Path, max_files: int = 30):
++    """Return the newest raw limits, timestamp and source path."""
++    return next(_recent_limits(root, max_files), (None, None, None))
 
 
+ def fetch(cfg, ctx):
+@@ -49,29 +90,44 @@ def fetch(cfg, ctx):
+                                    os.path.join(os.environ.get("CODEX_HOME", "~/.codex"), "sessions")))
+     if not root.is_dir():
+         raise ProviderError("codex: no session logs (run codex once)")
+-    limits, ts, f = latest_limits(root)
+-    if not limits:
+-        raise ProviderError("codex: no rate-limit data in the logs yet")
++    # Some token counts contain only plan metadata or empty windows. Keep
++    # scanning until we can display at least one percentage from a single event.
++    for limits, ts, f in _recent_limits(root):
++        rows = _entries(limits, ts, f)
++        if rows:
++            return rows
++    raise ProviderError("codex: no rate-limit data in the logs yet")
++
++
++def _entries(limits, ts, f):
+     try:
+         at = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
++        if at.tzinfo is None:
++            at = at.replace(tzinfo=dt.timezone.utc)
+     except ValueError:
+-        at = dt.datetime.fromtimestamp(f.stat().st_mtime, dt.timezone.utc)
++        try:
++            at = dt.datetime.fromtimestamp(f.stat().st_mtime, dt.timezone.utc)
++        except OSError:
++            return []
+     now = utcnow()
+     out = []
+     for key in ("primary", "secondary"):
+         w = limits.get(key)
+         if not isinstance(w, dict):
+             continue
+-        reset = None
+-        if w.get("resets_at"):
+-            reset = dt.datetime.fromtimestamp(float(w["resets_at"]), dt.timezone.utc)
+-        elif w.get("resets_in_seconds") is not None:
+-            reset = at + dt.timedelta(seconds=float(w["resets_in_seconds"]))
+-        used = float(w.get("used_percent") or 0)
+-        if reset and reset <= now:
+-            used, reset = 0.0, None
+-        out.append(entry(_window_name(w.get("window_minutes")), used, 100, "%", iso(reset),
+-                         source="codex logs", observedAt=iso(at)))
+-    if not out:
+-        raise ProviderError("codex: unexpected rate_limits format")
++        try:
++            used = float(w.get("used_percent"))
++            if not math.isfinite(used):
++                continue
++            reset = None
++            if w.get("resets_at"):
++                reset = dt.datetime.fromtimestamp(float(w["resets_at"]), dt.timezone.utc)
++            elif w.get("resets_in_seconds") is not None:
++                reset = at + dt.timedelta(seconds=float(w["resets_in_seconds"]))
++            if reset and reset <= now:
++                used, reset = 0.0, None
++            out.append(entry(_window_name(w.get("window_minutes")), used, 100, "%", iso(reset),
++                             source="codex logs", observedAt=iso(at)))
++        except (TypeError, ValueError, OverflowError, OSError):
++            continue
+     return out
 diff --git a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py b/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
 index a3c0b845a6af59e71ddaef45a5aa2875484effaa..d4b31a90fba7eeeaedfbdab69305cd0166005d10 100644
 --- a/pc-plugin/omarchy-link/lib/omarchy_link/grokbot.py
@@ -493,10 +567,10 @@ index a0e3a4fa60b6f353720ca71549c9d643ea5f4c29..e15b82a6ad673673649326c12e8df3eb
      def test_theme_prompt(self):
          tv = self.start({}, agents_on_tv=False)
 diff --git a/pc-plugin/omarchy-link/tests/test_ai.py b/pc-plugin/omarchy-link/tests/test_ai.py
-index a27a826dd76f1809b3e997153dd78a83974cdf66..aa62e7c8c219de3c94540a5fe81569cf67838989 100644
+index a27a826dd76f1809b3e997153dd78a83974cdf66..b2b240643815f99e6283838e4557c7e6943b6b1c 100644
 --- a/pc-plugin/omarchy-link/tests/test_ai.py
 +++ b/pc-plugin/omarchy-link/tests/test_ai.py
-@@ -1,20 +1,111 @@
+@@ -1,20 +1,131 @@
 -"""AI credit providers against a local fake of each provider's documented API."""
 +"""AI credit providers against local fixtures and fake APIs."""
 +import io
@@ -563,6 +637,26 @@ index a27a826dd76f1809b3e997153dd78a83974cdf66..aa62e7c8c219de3c94540a5fe81569cf
 +        path = self.rollout(1, data + self.event("last", None) + b"\n")
 +        self.assertEqual(codex.latest_limits(self.root), (limits, "first", path))
 +
++    def test_collector_skips_unusable_windows_in_same_and_newer_files(self):
++        stamp = "2026-01-01T00:00:00Z"
++        good = self.event(stamp, {"primary": {"used_percent": 37.5, "window_minutes": 300}})
++        self.rollout(1, b"\n".join([good, self.event(stamp, {"primary": {}, "secondary": None}),
++                                    self.event(stamp, {"plan_type": "plus"})]))
++        self.rollout(2, b"\r\n".join(self.event(stamp, {"primary": w}) for w in [
++            {"used_percent": "bad"}, {"used_percent": "NaN"}, {"used_percent": 1, "resets_at": "bad"},
++            {"used_percent": 1, "resets_in_seconds": 1e30}, {"used_percent": None},
++        ]))
++        cfg = {"autoDetect": False, "providers": [{"type": "codex", "sessionsDir": str(self.root)}]}
++        rows = ai.collect(cfg)["ai"]
++        self.assertEqual([(r["name"], r["used"], r["observedAt"]) for r in rows], [("Codex 5h", 37.5, stamp)])
++
++    def test_valid_zero_window_survives_a_malformed_sibling(self):
++        self.rollout(1, self.event("old", {"primary": {"used_percent": 77}}))
++        self.rollout(2, self.event("new", {"primary": {"used_percent": "bad"},
++                                          "secondary": {"used_percent": 0, "window_minutes": 10080}}))
++        rows = codex.fetch({"sessionsDir": str(self.root)}, None)
++        self.assertEqual([(r["name"], r["used"]) for r in rows], [("Codex week", 0)])
++
 +    def test_mtime_order_and_thirty_file_limit(self):
 +        self.assertEqual(codex.latest_limits(self.root), (None, None, None))
 +        oldest = self.rollout(0, self.event("future", {"old": 1}))
@@ -609,7 +703,7 @@ index a27a826dd76f1809b3e997153dd78a83974cdf66..aa62e7c8c219de3c94540a5fe81569cf
  class FakeProviders(BaseHTTPRequestHandler):
      def log_message(self, *a):
          pass
-@@ -63,12 +154,13 @@ class AiTest(unittest.TestCase):
+@@ -63,12 +174,13 @@ class AiTest(unittest.TestCase):
      @classmethod
      def setUpClass(cls):
          cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeProviders)
